@@ -1,0 +1,123 @@
+# Changelog
+
+Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call that exists keeps working: what is
+replaced is deprecated first, never removed in the same version. The README has the how; this file has the what, for
+apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
+
+## 0.5.0 (not published yet)
+
+### Another group, in our own repository
+
+`pushroute:pushroute-fcm` and `pushroute:pushroute-core` are `dev.pushroute:pushroute-fcm` and
+`dev.pushroute:pushroute-core`. They come from <https://maven.pushroute.dev>, with no token, and no longer from GitHub
+Packages, where 0.3.0 and 0.4.0 stay. An app adds one line for the repository. The Kotlin package is still `pushroute`:
+no code changes. An app must not have both groups: the build fails with duplicate classes. A wrapper has to change the
+group in the same version in which it asks for 0.5.0, and tell its apps to add the line: a library cannot bring its repository.
+How: "From an earlier version" in the README.
+
+### What comes with each version
+
+Each module has its list of parts, `<artifact>-0.5.0-cyclonedx.json` (CycloneDX 1.6), signed like the other files, and every file a
+provenance attestation of the workflow that built it: `gh attestation verify <file> --repo PushRoute/pushroute-android`.
+
+### Fixed
+
+- On Android 6 every message of a group can be seen. The phone showed a group as its summary alone, with only the
+  newest message; there each message is now a notification of its own, without a group.
+- A message inside the app for a person who logs in as the app starts stays on the screen. The notice that somebody
+  else uses the app could arrive after their message was shown, and took it away.
+- A state listener always ends with the newest state. When the app changed something while the SDK was busy, the
+  two could be told in the wrong order, and the listener kept the older one until the next change.
+- `eraseData` right after a registration whose answer was lost reaches the platform. The SDK took the device for one that the
+  platform had never seen, and told it nothing.
+- `eraseData` while the platform was forgetting the device leaves a new identity, as always.
+- `eraseData` also deletes the pictures of the messages inside the app, which stayed in the cache for 30 days.
+- An app with a part that runs before the phone is unlocked for the first time stays the same device. The SDK could not read
+  its files yet, and began again as another one; now it waits for the unlock.
+- A keystore that fails for a moment does not make the SDK start again as a new device: it tries twice more.
+- `requestPermission` called while the app was away, when Android shows nothing, no longer keeps the next question from showing.
+- A message inside the app whose button was pressed as the phone turned does not come back in the new screen, and a picture that
+  comes late does not go into another message.
+- How many times a message inside the app was shown is not lost when two parts of the SDK write it at the same moment.
+- A button whose id is `-` no longer takes the place of the tap on its notification.
+
+### Added
+
+- An opening or an outcome that waited for a connection says how many seconds ago it happened (the header `X-Ago`), so
+  the platform counts it on the day it happened. It is measured by the clock that keeps counting while the phone sleeps
+  (from Android 7; before it, and after a restart of the phone, by the phone's time). A platform without the header
+  counts it when it arrives.
+- `pushroute.notification_channel` in the manifest: the channel, made by the app, of the messages that name none. The README
+  says how to get a banner, which the SDK's own channel does not show.
+
+All of them static on Java (`@JvmStatic`), with callbacks that are Java interfaces (`fun interface`), called once,
+on the main thread unless it says otherwise.
+
+| Call | What |
+|---|---|
+| `Push.initialize(context: Context): Boolean` | Reads `pushroute.app_id`, `pushroute.app_key`, `pushroute.base_url` and, optional, `pushroute.token_only_when_allowed` from the `<meta-data>` of the app's manifest. False, with an error in the log, when one is missing; nothing starts then. An id written as a number is read as its text. |
+| `Push.isInitialized: Boolean` | Java: `Push.isInitialized()`. True once `initialize` ran, by the app or by the SDK from the manifest. |
+| `Push.synced(timeoutMillis: Long = 30_000, callback: SyncedCallback)` | The suspending `synced` for Java and bridges. `SyncedCallback.onSynced(synced: Boolean)`. Java: `Push.synced(cb)` and `Push.synced(30_000L, cb)`. |
+| `Push.deviceId(callback: DeviceIdCallback)` | `DeviceIdCallback.onDeviceId(deviceId: String)`, once the SDK has read it; asked before `initialize`, it waits for it. The property `Push.deviceId` stays. |
+| `Push.setLogListener(listener: LogListener?)` | `LogListener.onLog(level: LogLevel, message: String)`, for each line written to Logcat at the level of `setLogLevel`. Called on the thread that writes it, not the main one. Null takes it away. |
+| `Push.testDeviceCode(): TestDeviceCode` (suspending, Kotlin only) | A code that a member of the team types in the console to add this device to the test devices of the app. Only in a debuggable build: anywhere else it throws `TestDeviceCodeException` and sends nothing. A platform without this call refuses it, with `Reason.REFUSED`. |
+| `Push.Notifications.clearAll(context: Context)` | Takes off the screen the notifications that came through the platform, with the summaries of their groups. The app's own stay. |
+| `Push.Notifications.setBadge(count: Int): Boolean` | As on iOS, where it sets the number on the icon. Android has no such number: it does nothing and answers false. |
+| `Push.Notifications.openSettings(context: Context): Boolean` | Opens the system's settings of the app's notifications (Android 8 and later), or of the app. False when the phone has no such screen. |
+| `PushFcm.onNewToken(token: String)` | The same as `onNewToken()`, so that `FirebaseMessagingService.onNewToken(token)` can pass it on as it comes. |
+| `PushSyncJob` | A `JobService` in the manifest of the library. Not for the app to call. |
+
+New entries of the manifest, all optional: `pushroute.app_id`, `pushroute.app_key`, `pushroute.base_url`,
+`pushroute.token_only_when_allowed` (boolean) and `pushroute.sync_job_id` (integer, default `1347769160`).
+
+### Changed
+
+- `initialize` in a second process of the app says in the log that it should be called only in the main one.
+- Every call says the version of the library, in `User-Agent: pushroute-android/0.5.0`. Nothing of the phone nor of the app goes with it.
+- Receipts wait like the rest: the arrival of a message, when the platform asks for it, is kept and sent after a wait
+  or without connection, like openings and tags, and is said once per message.
+- A second `initialize` with another `tokenOnlyWhenAllowed` (not only another app) says in the log that it is ignored in this
+  run, as in the framework SDKs, which keep the new options for the next start.
+- `opensLinks` given in code counts also when the SDK had started from the manifest, and is kept for the next start, so that a
+  tap that starts the app does the same. `pushroute.open_urls` set to false in the manifest wins over it, as before.
+- A 2xx whose body is not JSON (a proxy's page, a sign-in page) is taken as no connection: the change stays and goes up
+  later, as the README says, instead of being taken as done.
+- Another `appId` starts from nothing, as a new device, as on iOS; the same app at another `baseUrl` (a build moved to
+  another environment, with the same version) registers there at once and sends again the tags, groups and login the old
+  address had confirmed. Before, the notes of the old one were kept and the SDK could wait up to a day to register.
+  The notes keep the app id and the address from now on; notes of earlier versions are taken as this app's.
+- `initialize` called with a screen already showing knows that the app is on the screen: foreground listeners are asked,
+  the registration says the app is open, and the messages inside the app may show. Before, the SDK believed the app was in
+  the background until it left the screen and came back. A provider of the SDK, `pushroute.ScreensProvider`, counts the
+  screens from the start of the process; it holds no data and is not exported.
+- **The SDK starts by itself** when the manifest has the three entries above and a message of the platform, a new
+  token, or a tap on a notification or one of its buttons starts the app before its code called `initialize`. Without
+  the entries nothing changes. A wrapper should put the configuration in the manifest: an `initialize` called later
+  from JavaScript or Dart with other options is ignored, as every second call is, but for `opensLinks`.
+- **What waits goes up without the app being opened again.** While the app is away and changes wait, the SDK schedules
+  a job of the system with a network constraint, which sends them and goes away. None while nothing waits or the app
+  is on the screen. The manifest gets the service `pushroute.PushSyncJob` (not exported, `BIND_JOB_SERVICE`).
+- **Waits after no answer are spread:** each of 15 s, 1, 5 and 15 min is up to half as long again, at random.
+- **A silent message that waited for its first listener** is handed to it on a background thread, as every other
+  silent message is. It used to run on the thread that added the listener, often the main one.
+
+### Compatibility
+
+What an app needs went down; nothing went up.
+
+| | Before | Now |
+|---|---|---|
+| Kotlin of the app | 2.2 or later (metadata 2.3) | 1.9 or later (language and API 2.0, standard library 2.0.21) |
+| `compileSdk` of the app, and AGP | 36, AGP 8.9.1 (from androidx.core 1.18) | 34 (androidx.core 1.13.1) |
+| kotlinx-coroutines | 1.11.0 | 1.9.0 |
+
+These are floors: Gradle gives the app the newest that it or any of its libraries asks for.
+
+## 0.4.0
+
+Messages inside the app: `Push.InApp`, `InAppMessage`, `InAppButton`, `InAppButtonEvent`, `InAppDisplayListener`,
+`InAppButtonListener`. See "From an earlier version" in the README.
+
+## 0.3.0
+
+The package, the Gradle group and the resources are `pushroute` (they were `pushplatform`). See the README.

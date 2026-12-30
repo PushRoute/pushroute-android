@@ -1,0 +1,48 @@
+name: test
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          # What Gradle downloads, kept between runs: a bad moment of Maven Central does not fail the tests.
+          cache: gradle
+      # The Android jars Robolectric downloads by itself, one per level of the tests.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}-${{ hashFiles('fcm/src/test/**/*.kt') }}
+          restore-keys: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}-
+      - run: ./gradlew test assembleRelease
+      # What the SDK adds to an app stays under its limits.
+      - run: ./scripts/sizes.sh
+      # No public call is gone or changed: the API is compared with the one kept in core/api and fcm/api. And Android lint.
+      - run: ./gradlew checkKotlinAbi lint
+      - run: python3 -m unittest scripts/test_publish_maven.py scripts/test_version.py
+      # The same bundle a release publishes, with a key that is made here and lasts as long as this job.
+      - name: The bundle of a release is complete
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          gpg --batch --quiet --pinentry-mode loopback --passphrase throwaway \
+            --quick-generate-key 'Throwaway <throwaway@example.com>' rsa3072 sign 1d
+          SIGNING_KEY="$(gpg --batch --pinentry-mode loopback --passphrase throwaway --armor --export-secret-keys)" \
+            SIGNING_PASSWORD=throwaway ./gradlew mavenBundle
+          scripts/check-maven-bundle.py build/maven-bundle.zip "$(grep -oE 'version = "[^"]+"' build.gradle.kts | cut -d'"' -f2)"

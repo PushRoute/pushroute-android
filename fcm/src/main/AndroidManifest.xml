@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android 13 and later: asked for with Push.Notifications.requestPermission. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application>
+        <!-- Receives the messages and the new tokens. An app with a service of its own
+             removes this one and calls PushFcm from there: see the README. -->
+        <service
+            android:name="pushroute.PushMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
+        <!-- What a tap on a notification opens. An activity, not a receiver: since Android 12
+             a notification may not start an activity through one. It shows nothing and
+             passes the tap on. -->
+        <activity
+            android:name="pushroute.NotificationOpenActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Pushroute.Invisible" />
+
+        <!-- What a button that opens nothing calls, and a reply written in the notification. -->
+        <receiver
+            android:name="pushroute.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!-- The system plays a moving picture only from an address. Nobody reads here without
+             a grant, and only the pictures of the notifications on the screen are here. -->
+        <provider
+            android:name="pushroute.PushMediaProvider"
+            android:authorities="${applicationId}.pushroute.media"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/pushroute_media" />
+        </provider>
+
+        <!-- Counts the screens of the app from the start of the process, so that an app that calls
+             Push.initialize late, with a screen already showing, is known to be on the screen. It holds
+             no data. -->
+        <provider
+            android:name="pushroute.ScreensProvider"
+            android:authorities="${applicationId}.pushroute.screens"
+            android:exported="false" />
+
+        <!-- Sends what waits once there is a connection, while the app is away. Only the system
+             can start it, and only while something waits. -->
+        <service
+            android:name="pushroute.PushSyncJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Shows the system's question about notifications, and nothing else. -->
+        <activity
+            android:name="pushroute.PermissionActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:theme="@style/Pushroute.Invisible" />
+    </application>
+</manifest>

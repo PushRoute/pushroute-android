@@ -1,0 +1,35 @@
+# Every version is pinned: a build today and one in a year resolve the same files.
+[versions]
+agp = "8.13.2"
+kotlin = "2.3.21"
+# Floors, not the newest: an app gets the newest of what it and its libraries ask for, and these
+# are what the SDK needs. Higher ones force every app up with it (see the test of floors in core).
+coroutines = "1.9.0"
+coroutines-test = "1.11.0"
+# 1.17 and later make every app compile against Android 16 with AGP 8.9.1 or later.
+androidx-core = "1.13.1"
+firebase-messaging = "25.0.2"
+junit5 = "5.14.4"
+junit4 = "4.13.2"
+robolectric = "4.16"
+androidx-test-runner = "1.7.0"
+androidx-test-junit = "1.1.5"
+
+[libraries]
+coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "coroutines" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines-test" }
+androidx-core = { module = "androidx.core:core", version.ref = "androidx-core" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging" }
+junit5 = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit5" }
+junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
+junit4 = { module = "junit:junit", version.ref = "junit4" }
+robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
+androidx-test-runner = { module = "androidx.test:runner", version.ref = "androidx-test-runner" }
+androidx-test-junit = { module = "androidx.test.ext:junit", version.ref = "androidx-test-junit" }
+
+[plugins]
+android-library = { id = "com.android.library", version.ref = "agp" }
+android-application = { id = "com.android.application", version.ref = "agp" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlin" }
+kotlin-jvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
+google-services = { id = "com.google.gms.google-services", version = "4.4.4" }

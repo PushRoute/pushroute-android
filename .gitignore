@@ -1,0 +1,6 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+# Each app has its own; the example builds without one.
+google-services.json

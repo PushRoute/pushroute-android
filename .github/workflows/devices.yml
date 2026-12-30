@@ -1,0 +1,97 @@
+name: devices
+
+# The tests that need a device, on emulators of the oldest Android the SDK supports, the current one and the next beta.
+# Every Monday, by hand, and on a pull request that changes this file. The versions are listed in the README, under Tests.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [.github/workflows/devices.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: devices-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  devices:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: "Android 6", image: "android-23;google_apis" }
+          # The image made for automated tests: the launcher of the full one makes the display stop on these machines.
+          - { name: "Android 17", image: "android-37.2;google_atd" }
+          # A beta may break for reasons of its own: it is reported, and does not fail the run.
+          - { name: "next beta", image: "android-38.0-beta2;google_apis_ps16k", beta: true }
+    name: ${{ matrix.name }}
+    continue-on-error: ${{ matrix.beta == true }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+      - name: The emulator may use the processor's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: An emulator, started
+        env:
+          IMAGE: system-images;${{ matrix.image }};x86_64
+          # Where avdmanager makes the device and the emulator looks for it: the same folder for both.
+          ANDROID_AVD_HOME: ${{ runner.temp }}/avd
+        timeout-minutes: 20
+        run: |
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes | "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" | tail -3
+          ls -l /dev/kvm
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$tools/avdmanager" create avd --name device --package "$IMAGE" --device pixel_6
+          # The image's own data partition is too small for the tests to install on the newest versions.
+          echo "disk.dataPartition.size=4G" >> "$ANDROID_AVD_HOME/device.avd/config.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds
+          nohup "$ANDROID_HOME/emulator/emulator" -avd device -no-window -no-audio -no-boot-anim -no-snapshot -partition-size 4096 \
+            -gpu swangle_indirect > emulator.log 2>&1 &
+          adb="$ANDROID_HOME/platform-tools/adb"
+          # An emulator that does not come up says why, instead of waiting until the job's time is over.
+          timeout 300 "$adb" wait-for-device || { echo "::error::The emulator did not come up"; tail -80 emulator.log; exit 1; }
+          for _ in $(seq 1 120); do
+            [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break
+            sleep 5
+          done
+          [ "$("$adb" shell getprop sys.boot_completed | tr -d '\r')" = 1 ] || { echo "::error::The emulator did not finish starting"; tail -80 emulator.log; exit 1; }
+          # The boot is over before the package manager takes an install: wait for it too.
+          for _ in $(seq 1 60); do
+            "$adb" shell pm path android 2>/dev/null | grep -q package: && break
+            sleep 5
+          done
+          "$adb" shell pm path android | grep -q package: || { echo "::error::The package manager did not start"; exit 1; }
+          for scale in window_animation_scale transition_animation_scale animator_duration_scale; do
+            "$adb" shell settings put global "$scale" 0
+          done
+          "$adb" shell getprop ro.build.version.release
+      # Without a server named, the tests that need one are skipped, and say so.
+      - run: ./gradlew :fcm:connectedDebugAndroidTest
+      - name: What the device said
+        if: failure()
+        run: |
+          mkdir -p fcm/build/reports
+          "$ANDROID_HOME/platform-tools/adb" logcat -d > fcm/build/reports/logcat.txt || true
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: reports-${{ matrix.name }}
+          path: |
+            fcm/build/reports/androidTests
+            fcm/build/reports/logcat.txt
+          retention-days: 7

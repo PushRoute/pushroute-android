@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- The server of these tests is on the developer's machine, or in the test itself, without TLS. -->
+    <application android:usesCleartextTraffic="true" />
+</manifest>

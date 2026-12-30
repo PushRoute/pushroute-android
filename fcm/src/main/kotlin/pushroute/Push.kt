@@ -1,0 +1,1018 @@
+package pushroute
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.os.UserManager
+import android.provider.Settings
+import android.util.Log
+import com.google.firebase.messaging.FirebaseMessaging
+import java.io.File
+import java.io.IOException
+import java.util.Locale
+import java.util.TimeZone
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.coroutines.resume
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import pushroute.core.HttpTransport
+import pushroute.core.InAppStore
+import pushroute.core.Inbox
+import pushroute.core.Platform
+import pushroute.core.PushEngine
+import pushroute.core.UrlConnectionTransport
+
+/**
+ * The SDK. Every call is safe from any thread, returns at once, and may come
+ * before [initialize]: what it changes is kept and applied in order.
+ */
+public object Push {
+    private val lock = Any()
+    // It holds the application's context, never a screen's, so nothing leaks.
+    @SuppressLint("StaticFieldLeak")
+    @Volatile internal var runtime: Runtime? = null
+    /** What was asked for before [initialize]. */
+    private val early = ArrayList<(PushEngine) -> Unit>()
+    @Volatile private var proofs: LoginProofProvider? = null
+    private val main = Handler(Looper.getMainLooper())
+    private val states = MutableStateFlow(PushState.UNKNOWN)
+    private val stateListeners = CopyOnWriteArrayList<StateListener>()
+    private val refusalListeners = CopyOnWriteArrayList<RefusalListener>()
+    /** Refusals that happened before the app had a listener for them. */
+    private val earlyRefusals = ArrayList<RefusedChange>()
+    @Volatile private var logListener: LogListener? = null
+    /** For the callbacks of the calls made without coroutines, which may come before [initialize]. */
+    private val background = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    init {
+        PushLog.sink = { level, message ->
+            when (level) {
+                LogLevel.ERROR -> Log.e(TAG, message)
+                LogLevel.WARN -> Log.w(TAG, message)
+                LogLevel.INFO -> Log.i(TAG, message)
+                else -> Log.d(TAG, message)
+            }
+            try {
+                logListener?.onLog(level, message)
+            } catch (error: RuntimeException) {
+                // Not to the log: that would call the listener again.
+                Log.e(TAG, "the log listener of the app threw ${error.javaClass.simpleName}")
+            }
+        }
+    }
+
+    /**
+     * Call it in `Application.onCreate`, so that it has run when a message starts
+     * the app with no screen. It does no work on the calling thread. A second call
+     * changes nothing, but for [PushOptions.opensLinks] when the app is the same.
+     *
+     * @param appKey the public key of the app, never its server key.
+     * @param baseUrl where the platform is, as in "https://api.push.example.com".
+     */
+    @JvmStatic
+    public fun initialize(context: Context, appId: String, appKey: String, baseUrl: String): Unit = initialize(context, appId, appKey, baseUrl, PushOptions())
+
+    /** The same, with what the app chose: see [PushOptions]. */
+    @JvmStatic
+    public fun initialize(context: Context, appId: String, appKey: String, baseUrl: String, options: PushOptions) {
+        start(context, Config(appId, appKey, baseUrl), UrlConnectionTransport(), null, options)
+    }
+
+    /**
+     * The same, with what the manifest of the app says, inside `<application>`:
+     *
+     * ```xml
+     * <meta-data android:name="pushroute.app_id" android:value="my-app" />
+     * <meta-data android:name="pushroute.app_key" android:value="pk_..." />
+     * <meta-data android:name="pushroute.base_url" android:value="https://api.push.example.com" />
+     * <!-- Optional, as PushOptions(tokenOnlyWhenAllowed = true). -->
+     * <meta-data android:name="pushroute.token_only_when_allowed" android:value="true" />
+     * ```
+     *
+     * With those entries the SDK also starts by itself when a message, a new token or a tap on a
+     * notification starts the app before any code of it called [initialize]: what a framework such as
+     * React Native or Flutter does, whose code runs only once a screen shows. It says nothing about
+     * [PushOptions.opensLinks]: what the app gave the last time, also in an earlier start, goes on.
+     *
+     * @return false when an entry is missing or empty: nothing is started, and the log says which.
+     */
+    @JvmStatic
+    public fun initialize(context: Context): Boolean {
+        val (config, options) = ManifestConfig.read(context) ?: return false
+        start(context, config, UrlConnectionTransport(), null, options, opensLinks = null)
+        return true
+    }
+
+    /** True once [initialize] has been called in this process, by the app or by the SDK from the manifest. */
+    @JvmStatic
+    public val isInitialized: Boolean get() = runtime != null
+
+    /** From a part of the SDK the system started: a message, a token, a tap. Quiet when the manifest has no entries. */
+    internal fun startFromManifest(context: Context) {
+        if (runtime != null) return
+        val (config, options) = ManifestConfig.read(context, quiet = true) ?: return
+        start(context, config, UrlConnectionTransport(), null, options, opensLinks = null)
+    }
+
+    /** [opensLinks] is null when only the manifest spoke, which does not have it. */
+    internal fun start(
+        context: Context, config: Config, transport: HttpTransport, platform: Platform?, options: PushOptions = PushOptions(),
+        opensLinks: Boolean? = options.opensLinks,
+    ) {
+        synchronized(lock) {
+            runtime?.let {
+                if (it.config != config) {
+                    PushLog.warn("initialize was called again with another app id, key or address: ignored in this run")
+                } else {
+                    // The SDK may have started from the manifest, before the code of the app could say it.
+                    if (opensLinks != null && opensLinks != it.opensLinks) it.chooseLinks(opensLinks)
+                    if (it.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
+                        PushLog.warn("initialize was called again with other options: ignored in this run")
+                    }
+                }
+                return
+            }
+            val app = context.applicationContext
+            secondProcess(app)?.let { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") }
+            val new = Runtime(app, config, transport, platform ?: FirebasePlatform(app), options)
+            opensLinks?.let(new::chooseLinks)
+            runtime = new
+            new.tell { it.proofProvider = proofs }
+            early.forEach(new::tell)
+            early.clear()
+        }
+    }
+
+    /** The name of this process when it is not the main one. Null also when it cannot be known, as before Android 9. */
+    private fun secondProcess(app: Context): String? =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) null else Application.getProcessName().takeIf { it != (app.applicationInfo.processName ?: app.packageName) }
+
+    /** For tests: as a process that has just started. */
+    internal fun shutdown() {
+        synchronized(lock) {
+            runtime?.close()
+            runtime = null
+            early.clear()
+            proofs = null
+            logListener = null
+            states.value = PushState.UNKNOWN
+        }
+        stateListeners.clear()
+        refusalListeners.clear()
+        synchronized(earlyRefusals) { earlyRefusals.clear() }
+        Notifications.reset()
+        InAppScreen.reset()
+    }
+
+    internal fun tell(command: (PushEngine) -> Unit) {
+        synchronized(lock) {
+            val current = runtime
+            when {
+                current != null -> current.tell(command)
+                early.size < MAX_EARLY -> early += command
+                else -> PushLog.warn("too many calls before initialize: one was dropped")
+            }
+        }
+    }
+
+    /**
+     * Looks at the push token and the permission again, and tells the server what
+     * changed. The SDK does it by itself when the app comes to the front and after
+     * its own permission question: call it after the app's own question, which does neither.
+     */
+    @JvmStatic
+    public fun refresh(): Unit = tell { it.refresh() }
+
+    /**
+     * The state of this installation, now and as it changes. Once the SDK has read its files, a call such as
+     * [User.addTag] shows here, and in [User.tags], when it returns, before the server has it. Only
+     * [PushState.isRegistered] and [PushState.isTokenRegistered] are what the server has confirmed.
+     */
+    @JvmStatic
+    public val state: StateFlow<PushState> get() = states.asStateFlow()
+
+    /** The same without coroutines: called with the state as it is, and then with each change of it. */
+    @JvmStatic
+    public fun addStateListener(listener: StateListener) {
+        main.post {
+            stateListeners += listener
+            guarded { listener.onState(states.value) }
+        }
+    }
+
+    /** Takes away a listener given to [addStateListener]. */
+    @JvmStatic
+    public fun removeStateListener(listener: StateListener) {
+        stateListeners -= listener
+        // It may still be waiting to be added.
+        main.post { stateListeners -= listener }
+    }
+
+    /**
+     * Waits until the server has answered everything asked for before this call, and
+     * tries at once if something waits. True when it has it all: the token, the
+     * permission, the switch, the language, tags, groups and the user.
+     *
+     * False when the time runs out, when [initialize] was not called, when the server
+     * refuses the app, and while a change it refused in this run has been neither
+     * made again nor undone. What could not be sent goes on being tried all the same.
+     */
+    public suspend fun synced(timeoutMillis: Long = 30_000): Boolean {
+        if (runtime == null) return false
+        return withTimeoutOrNull(timeoutMillis) {
+            // Behind the calls made before this one, which are applied in order.
+            val mark = CompletableDeferred<Pair<PushEngine, Long>>()
+            tell { mark.complete(it to it.mark()) }
+            val (engine, at) = mark.await()
+            // The state says the same from here on.
+            engine.confirmed(at).also { runtime?.let(::changed) }
+        } ?: false
+    }
+
+    /**
+     * The same as the suspending [synced], for Java and for the bridges of other frameworks.
+     * [callback] is called once, on the main thread.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun synced(timeoutMillis: Long = 30_000, callback: SyncedCallback) {
+        background.launch {
+            val done = synced(timeoutMillis)
+            main.post { guarded { callback.onSynced(done) } }
+        }
+    }
+
+    /**
+     * Called for each change the server will not take. What was refused before there
+     * was a listener waits for the first one.
+     */
+    @JvmStatic
+    public fun addRefusalListener(listener: RefusalListener) {
+        refusalListeners += listener
+        val waiting = synchronized(earlyRefusals) { ArrayList(earlyRefusals).also { earlyRefusals.clear() } }
+        if (waiting.isNotEmpty()) main.post { waiting.forEach { guarded { listener.onRefused(it) } } }
+    }
+
+    /** Takes away a listener given to [addRefusalListener]. */
+    @JvmStatic
+    public fun removeRefusalListener(listener: RefusalListener) {
+        refusalListeners -= listener
+    }
+
+    /** Reads the state here, and not before: of two that tell at once, the last has the newest. */
+    internal fun changed(from: Runtime) {
+        // Two threads may tell at once: what is passed on goes in the order the state changed, or a
+        // listener could end with the older of two.
+        synchronized(lock) {
+            if (from !== runtime) return
+            val now = from.engine?.statusNow ?: return
+            if (now == states.value) return
+            states.value = now
+            from.leaveToSystem(now)
+            main.post { stateListeners.forEach { guarded { it.onState(now) } } }
+        }
+    }
+
+    internal fun refused(change: RefusedChange) {
+        if (refusalListeners.isEmpty()) synchronized(earlyRefusals) { keep(earlyRefusals, change) }
+        main.post { refusalListeners.forEach { guarded { it.onRefused(change) } } }
+    }
+
+    private fun <T> keep(list: MutableList<T>, item: T) {
+        if (list.size >= MAX_WAITING) list.removeAt(0)
+        list += item
+    }
+
+    /** The app's code: what it throws must not take the message, or the SDK, with it. */
+    private inline fun guarded(listener: () -> Unit) {
+        try {
+            listener()
+        } catch (error: RuntimeException) {
+            PushLog.error("a listener of the app threw ${error.javaClass.simpleName}")
+        }
+    }
+
+    /**
+     * Says who uses the app. [proof] is a short-lived token that only the app's
+     * backend can make, with the app's login key; the SDK carries it and cannot
+     * make one. Calling it again for the same user costs nothing.
+     */
+    @JvmStatic
+    public fun login(userId: String, proof: String): Unit = tell { it.login(userId, proof) }
+
+    /** Nobody uses the app now: messages to the user given to [login] no longer reach this device. With nobody logged in it does nothing. */
+    @JvmStatic
+    public fun logout(): Unit = tell { it.logout() }
+
+    /**
+     * Asked for a new proof when the server refuses the one given to [login],
+     * which happens when the device was offline for longer than the proof lasts.
+     */
+    @JvmStatic
+    public fun setLoginProofProvider(provider: LoginProofProvider?) {
+        proofs = provider
+        tell { it.proofProvider = provider }
+    }
+
+    /**
+     * Something the app cares about happened, as a purchase or a sign-up. The server
+     * attributes it to the last message opened on this device in the last 24 hours, if
+     * there is one; the [logout] of somebody and [eraseData] forget which it was. Without connection
+     * it is kept and sent later.
+     *
+     * @param name up to 64 letters, digits, "_" or "-", as declared in the console of the platform.
+     * @param value a number up to 1e9 either way, such as an amount. The server adds them up.
+     * @param id up to 64 characters, such as the number of an order: the same one again
+     *   counts once. Without it each call counts.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun trackOutcome(name: String, value: Number? = null, id: String? = null) {
+        val number = value?.toDouble()
+        tell { it.outcome(name, number, id) }
+    }
+
+    /** The person wants notifications again. This is the app's own switch, apart from the permission of the system. */
+    @JvmStatic
+    public fun optIn(): Unit = tell { it.optIn() }
+
+    /** Nothing more is sent to this device, and everything else about it is kept. */
+    @JvmStatic
+    public fun optOut(): Unit = tell { it.optOut() }
+
+    /** The person's switch, as [optIn] and [optOut] left it. True until the SDK has read it. */
+    @JvmStatic
+    public val isOptedIn: Boolean get() = runtime?.engine?.optedIn ?: true
+
+    /**
+     * Erases what the SDK keeps on the device and what the server keeps about it;
+     * without connection, the server is told as soon as there is one. After it
+     * the SDK tells the server nothing until [optIn], [login], a tag, a group or
+     * [Notifications.requestPermission]. The language of [User.setLanguage] and the
+     * switch of [optOut] are forgotten too, and so is a tap no listener has had yet.
+     */
+    @JvmStatic
+    public fun eraseData() {
+        Notifications.forget()
+        tell { it.erase() }
+    }
+
+    /** The id the SDK made for this installation. Null until [initialize] has read it. */
+    @JvmStatic
+    public val deviceId: String? get() = runtime?.engine?.deviceId
+
+    /**
+     * Calls [callback] on the main thread with [deviceId] once the SDK has read it, after the calls made
+     * before this one: at once when it has. Before [initialize], it waits for it.
+     */
+    @JvmStatic
+    public fun deviceId(callback: DeviceIdCallback) {
+        tell { engine ->
+            val id = engine.deviceId
+            main.post { guarded { callback.onDeviceId(id) } }
+        }
+    }
+
+    /**
+     * A code that adds this device to the test devices of the app, once a member of the team types it in the console.
+     * Only in a debuggable build: anywhere else it throws [TestDeviceCodeException] with
+     * [TestDeviceCodeException.Reason.NOT_A_DEVELOPMENT_BUILD] and sends nothing. Before [initialize], or before the
+     * server knows the device, [TestDeviceCodeException.Reason.NOT_REGISTERED].
+     */
+    public suspend fun testDeviceCode(): TestDeviceCode {
+        val current = runtime ?: throw TestDeviceCodeException(TestDeviceCodeException.Reason.NOT_REGISTERED)
+        if (current.app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {
+            PushLog.warn("a code for a test device is only for a debuggable build: nothing was sent")
+            throw TestDeviceCodeException(TestDeviceCodeException.Reason.NOT_A_DEVELOPMENT_BUILD)
+        }
+        val engine = CompletableDeferred<PushEngine>()
+        tell { engine.complete(it) }
+        return engine.await().testDeviceCode()
+    }
+
+    /** How much the SDK writes to Logcat, with the tag `Push`, and to the [LogListener]. [LogLevel.WARN] by default. */
+    @JvmStatic
+    public fun setLogLevel(level: LogLevel) {
+        PushLog.level = level
+    }
+
+    /**
+     * Gets each line the SDK writes to Logcat, at the level of [setLogLevel], also: for a crash reporter
+     * or the console of a framework. Called on the thread that writes it; return soon. Null takes it away.
+     * No line carries a secret, a token, a proof, a user id or a reply.
+     */
+    @JvmStatic
+    public fun setLogListener(listener: LogListener?) {
+        logListener = listener
+    }
+
+    /** What the server knows about this installation, with the changes on their way already applied. */
+    public object User {
+        /** The user given to [login], or null. */
+        @JvmStatic
+        public val id: String? get() = runtime?.engine?.userId
+
+        /** Sets a tag. A key up to 64 characters, a text up to 256: one outside the limits is left out, with a warning in the log. */
+        @JvmStatic
+        public fun addTag(key: String, value: String): Unit = set(mapOf(key to value))
+
+        /** A date goes as a number: seconds since 1970. */
+        @JvmStatic
+        public fun addTag(key: String, value: Number): Unit = set(mapOf(key to value))
+
+        /** Sets a tag that is true or false. */
+        @JvmStatic
+        public fun addTag(key: String, value: Boolean): Unit = set(mapOf(key to value))
+
+        /** Sets a tag that is a list of up to 50 texts. */
+        @JvmStatic
+        public fun addTag(key: String, value: List<String>): Unit = set(mapOf(key to value))
+
+        /** Each value a String, a number, a Boolean, a list of String or a [TagValue]. Any other is left out, with a warning. */
+        @JvmStatic
+        public fun addTags(tags: Map<String, Any>): Unit = set(tags)
+
+        /** Removes a tag; see [removeTags]. */
+        @JvmStatic
+        public fun removeTag(key: String): Unit = removeTags(listOf(key))
+
+        /** Removes these tags. One that does not show in [tags] is sent all the same, once a day at most, as the backend of the app may have set it. */
+        @JvmStatic
+        public fun removeTags(keys: Collection<String>) {
+            val copy = keys.toList()
+            tell { it.removeTags(copy) }
+        }
+
+        /** The tags of this device, with the changes on their way already applied. Empty until the SDK has read its files. */
+        @JvmStatic
+        public val tags: Map<String, TagValue> get() = runtime?.engine?.tags.orEmpty()
+
+        /** Joins a group: a name up to 64 characters, neither "." nor "..". Joining one the device is in sends nothing. */
+        @JvmStatic
+        public fun joinGroup(group: String): Unit = tell { it.joinGroup(group) }
+
+        /** Leaves a group. One that does not show in [groups] is sent all the same, once a day at most. */
+        @JvmStatic
+        public fun leaveGroup(group: String): Unit = tell { it.leaveGroup(group) }
+
+        /** The groups of this device, with the changes on their way already applied. */
+        @JvmStatic
+        public val groups: Set<String> get() = runtime?.engine?.groups.orEmpty()
+
+        /** As in "es-MX": the language messages are sent in. Null goes back to the language of the device. */
+        @JvmStatic
+        public fun setLanguage(language: String?): Unit = tell { it.setLanguage(language) }
+
+        /** The one given to [setLanguage], or null while it is the language of the device. */
+        @JvmStatic
+        public val language: String? get() = runtime?.engine?.language
+
+        private fun set(tags: Map<String, Any>) {
+            val typed = LinkedHashMap<String, TagValue>()
+            for ((key, value) in tags) {
+                val tag = TagValue.of(value)
+                if (tag == null) PushLog.warn("a tag was left out: it holds a text, a finite number, a boolean or a list of texts") else typed[key] = tag
+            }
+            if (typed.isNotEmpty()) tell { it.setTags(typed) }
+        }
+    }
+
+    /** The notifications: the permission, and what the app hears about them. */
+    public object Notifications {
+        private val clicks = CopyOnWriteArrayList<ClickListener>()
+        private val foreground = CopyOnWriteArrayList<ForegroundListener>()
+        private val silent = CopyOnWriteArrayList<SilentListener>()
+        /** What happened before the app had a listener for it. */
+        private val earlyClicks = ArrayList<HeldClick>()
+        private val earlySilent = ArrayList<PushNotification>()
+        /** Held while the file of [earlyClicks] is read or written. */
+        private val disk = Any()
+        private var restored = false
+        @Volatile private var forgotten = false
+        // Changed only by tests.
+        @Volatile internal var sealer: Sealer = KeystoreSealer
+
+        /** True when the system lets the app show notifications. */
+        @JvmStatic
+        public val permission: Boolean get() = runtime?.let { Permissions.granted(it.app) } ?: false
+
+        /**
+         * Opens the settings of the system where the person allows the notifications of this app: the
+         * only way after they said no twice, when [requestPermission] shows nothing. False when the
+         * phone has no such screen.
+         */
+        @JvmStatic
+        public fun openSettings(context: Context): Boolean = Permissions.openSettings(context)
+
+        /**
+         * Takes off the screen the notifications that came through Pushroute and are still there, with the summaries of
+         * their groups. The app's own notifications, and those of other services, stay. The launcher's dot or number
+         * counts what is on the screen, so it goes with them.
+         */
+        @JvmStatic
+        public fun clearAll(context: Context) {
+            val removed = NotificationDrawer.clearAll(context)
+            PushLog.debug("$removed notifications taken off the screen")
+        }
+
+        /**
+         * The number on the app's icon, as on iOS. Android has none that an app sets: the launcher counts the
+         * notifications on the screen. So it does nothing and answers false; [clearAll] empties that count.
+         */
+        @JvmStatic
+        public fun setBadge(count: Int): Boolean {
+            PushLog.debug("Android has no number on the icon to set to $count: the launcher counts the notifications")
+            return false
+        }
+
+        /**
+         * Shows the system's question when it can still be shown (Android 13 and
+         * later, never answered or answered no once). True when notifications are
+         * allowed afterwards. Ask when the person has just done something that
+         * needs a notification, not at the start of the app. After [eraseData] it is
+         * also asking for something again: the device registers as a new one.
+         */
+        public suspend fun requestPermission(activity: Activity): Boolean {
+            tell { it.startAgain() }
+            return suspendCancellableCoroutine { waiting -> Permissions.request(activity) { if (waiting.isActive) waiting.resume(it) } }
+        }
+
+        /** The same, for Java. [callback] is called on the main thread. */
+        @JvmStatic
+        public fun requestPermission(activity: Activity, callback: PermissionCallback) {
+            tell { it.startAgain() }
+            Permissions.request(activity) { callback.onResult(it) }
+        }
+
+        /**
+         * Called on the main thread for each tap on a notification or one of its
+         * buttons. What came before there was a listener waits for the first one, for a
+         * week and also if the system ends the app meanwhile.
+         */
+        @JvmStatic
+        public fun addClickListener(listener: ClickListener) {
+            clicks += listener
+            val waiting = synchronized(earlyClicks) { ArrayList(earlyClicks).also { earlyClicks.clear() } }
+            if (waiting.isEmpty()) return
+            main.post { waiting.forEach { guarded { listener.onClick(it.event) } } }
+            val current = runtime ?: return
+            current.scope.launch(Dispatchers.IO) { saveEarly(current.app) }
+        }
+
+        /** Takes away a listener given to [addClickListener]. */
+        @JvmStatic
+        public fun removeClickListener(listener: ClickListener) {
+            clicks -= listener
+        }
+
+        /** Called when a message arrives with the app on the screen, before it is drawn. */
+        @JvmStatic
+        public fun addForegroundListener(listener: ForegroundListener) {
+            foreground += listener
+        }
+
+        /** Takes away a listener given to [addForegroundListener]. */
+        @JvmStatic
+        public fun removeForegroundListener(listener: ForegroundListener) {
+            foreground -= listener
+        }
+
+        /** Called for each message that has nothing to show. One that arrived earlier waits for the first listener. */
+        @JvmStatic
+        public fun addSilentListener(listener: SilentListener) {
+            silent += listener
+            val waiting = synchronized(earlySilent) { ArrayList(earlySilent).also { earlySilent.clear() } }
+            // On a background thread, as the rest: the listener may do work that the main thread must not.
+            if (waiting.isNotEmpty()) background.launch { waiting.forEach { guarded { listener.onSilent(it) } } }
+        }
+
+        /** Takes away a listener given to [addSilentListener]. */
+        @JvmStatic
+        public fun removeSilentListener(listener: SilentListener) {
+            silent -= listener
+        }
+
+        /**
+         * For an app that draws a message itself instead of handing it to
+         * [PushFcm.onMessageReceived], which counts by itself. It tells the server the
+         * message arrived, if the message asks for it. The server counts a device once.
+         */
+        @JvmStatic
+        public fun countArrival(notification: PushNotification) {
+            runtime?.countArrival(notification)
+        }
+
+        /** The same for the tap on a notification the app drew, or on one of its buttons. Kept until the server hears it. */
+        @JvmStatic
+        @JvmOverloads
+        public fun countOpening(messageId: String, buttonId: String? = null): Unit = tell { it.opened(messageId, buttonId) }
+
+        internal val hasForegroundListeners: Boolean get() = foreground.isNotEmpty()
+
+        internal fun clicked(event: ClickEvent) {
+            if (clicks.isEmpty()) synchronized(earlyClicks) { keep(earlyClicks, HeldClick(event, System.currentTimeMillis())) }
+            clicks.forEach { guarded { it.onClick(event) } }
+        }
+
+        /**
+         * Makes the file have the taps that wait for a listener, and no other. The first time in
+         * a process it also takes the ones the last one left. Reads the disk.
+         */
+        internal fun saveEarly(context: Context) {
+            synchronized(disk) {
+                val file = HeldClicks(File(Runtime.folder(context), "clicks"), sealer)
+                if (forgotten) {
+                    forgotten = false
+                    restored = true
+                    MediaLoader.forgetInApp(context)
+                }
+                if (!restored) {
+                    restored = true
+                    val old = file.read()
+                    // A listener added right now finds them in the list, or is found here.
+                    val late = synchronized(earlyClicks) {
+                        clicks.isNotEmpty().also { if (!it) earlyClicks.addAll(0, old) }
+                    }
+                    if (late) main.post { old.forEach { click -> clicks.forEach { guarded { it.onClick(click.event) } } } }
+                }
+                file.write(synchronized(earlyClicks) { earlyClicks.takeLast(MAX_WAITING) })
+            }
+        }
+
+        /** Somebody erased their data. */
+        internal fun forget() {
+            forgotten = true
+            synchronized(earlyClicks) { earlyClicks.clear() }
+            synchronized(earlySilent) { earlySilent.clear() }
+            val current = runtime ?: return
+            current.scope.launch(Dispatchers.IO) {
+                // Before the first unlock of the phone there is nothing to delete yet.
+                current.ready.await()
+                saveEarly(current.app)
+            }
+        }
+
+        internal fun arrivedInForeground(event: ForegroundEvent) {
+            foreground.forEach { guarded { it.onForeground(event) } }
+        }
+
+        internal fun arrivedSilent(notification: PushNotification) {
+            if (silent.isEmpty()) synchronized(earlySilent) { keep(earlySilent, notification) }
+            silent.forEach { guarded { it.onSilent(notification) } }
+        }
+
+        internal fun reset() {
+            clicks.clear()
+            foreground.clear()
+            silent.clear()
+            synchronized(earlyClicks) { earlyClicks.clear() }
+            synchronized(earlySilent) { earlySilent.clear() }
+            synchronized(disk) { restored = false }
+            forgotten = false
+        }
+    }
+
+    /**
+     * Messages shown inside the app, also to who did not allow notifications. They are written in
+     * the console of the platform, which decides who gets each one; the SDK draws them.
+     *
+     * With nothing called here, the ones for "the app opened" show by themselves.
+     */
+    public object InApp {
+        /**
+         * Says that something happened, for the messages that wait for it. The name stays on the
+         * phone: nothing is sent.
+         *
+         * @param event 1 to 64 letters, digits, "_" or "-", as written in the console.
+         */
+        @JvmStatic
+        public fun trigger(event: String): Unit = InAppScreen.run { it.trigger(event) }
+
+        /**
+         * Holds the messages back, as during a video or a payment. The ones that come up
+         * meanwhile wait for [resume]; the one on the screen stays.
+         */
+        @JvmStatic
+        public fun pause(): Unit = InAppScreen.run { it.pause() }
+
+        /** Ends a [pause]: what came up meanwhile may show now. */
+        @JvmStatic
+        public fun resume(): Unit = InAppScreen.run { it.resume() }
+
+        /** Asked before each message. Null takes the listener away. */
+        @JvmStatic
+        public fun setDisplayListener(listener: InAppDisplayListener?) {
+            InAppScreen.display = listener
+        }
+
+        /** A button was pressed: call [InAppButtonEvent.preventDefault] to do what it says yourself. */
+        @JvmStatic
+        public fun addButtonListener(listener: InAppButtonListener) {
+            InAppScreen.buttons += listener
+        }
+
+        /** Takes away a listener given to [addButtonListener]. */
+        @JvmStatic
+        public fun removeButtonListener(listener: InAppButtonListener) {
+            InAppScreen.buttons -= listener
+        }
+
+        /** Takes away the message on the screen, if there is one. It counts as closed. */
+        @JvmStatic
+        public fun dismiss(): Unit = InAppScreen.run { InAppScreen.dismiss() }
+
+        /**
+         * Asks the server now for the messages of this device, instead of once in an hour at
+         * most. For a menu of the developers: the SDK does it by itself.
+         */
+        @JvmStatic
+        public fun refresh(): Unit = tell { it.refreshInApp() }
+    }
+
+    private const val TAG = "Push"
+    private const val MAX_EARLY = 500
+    private const val MAX_WAITING = 10
+}
+
+internal data class Config(val appId: String, val appKey: String, val baseUrl: String)
+
+/** What exists from [Push.initialize] on. */
+internal class Runtime(val app: Context, val config: Config, transport: HttpTransport, platform: Platform, val options: PushOptions) {
+    /** Lives as long as the process, like the SDK; [close] ends it. */
+    val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    val ready = CompletableDeferred<PushEngine>()
+    @Volatile var engine: PushEngine? = null
+        private set
+    val inbox = Inbox(File(folder(app), "seen"))
+    /** Calls made while the files are read. Null from then on: each is applied when it is made. */
+    private var waiting: ArrayList<(PushEngine) -> Unit>? = ArrayList()
+    private val gate = Any()
+
+    /** What the code of the app said in this process of [PushOptions.opensLinks]; null until it does. */
+    @Volatile var opensLinks: Boolean? = null
+        private set
+    private val linksFile = Any()
+
+    /** The files of the app can be read: not before the person unlocks the phone for the first time after it starts. */
+    private val unlocked = CompletableDeferred<Unit>()
+    private val unlocks = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) { unlocked.complete(Unit) }
+    }
+
+    /** An app with a part that runs before that starts the SDK then too: reading nothing would make it another device. */
+    private suspend fun waitForFiles() {
+        if (canReadFiles(app)) { unlocked.complete(Unit); return }
+        app.registerReceiver(unlocks, IntentFilter(Intent.ACTION_USER_UNLOCKED))
+        // It may have been while that was asked for.
+        if (canReadFiles(app)) unlocked.complete(Unit)
+        unlocked.await()
+        app.unregisterReceiver(unlocks)
+    }
+
+    /** Also for the next start: a tap may start the app from the manifest, before its code says it again. */
+    fun chooseLinks(open: Boolean) {
+        opensLinks = open
+        scope.launch(Dispatchers.IO) {
+            unlocked.await()
+            // Whichever runs last keeps what was said last.
+            synchronized(linksFile) { keepOpensLinks(app, opensLinks != false) }
+        }
+    }
+
+    /** Screens of the app that are showing, also those that started before [Push.initialize]: see [Screens]. */
+    var started: Int
+        get() = Screens.started
+        set(value) { Screens.started = value }
+    val isForeground: Boolean get() = started > 0
+
+    /** Back on the screen: the permission may have changed in the settings, and a day may have passed. */
+    fun cameToScreen() = tell { it.refresh() }
+
+    fun leftScreen() {
+        InAppScreen.away()
+        // The system may end the app from now on.
+        leaveToSystem(Push.state.value)
+    }
+
+    /** A screen came to the front since this started: the one that was in front before is not handed over again. */
+    @Volatile private var resumedSinceStart = false
+
+    private val screens = object : Application.ActivityLifecycleCallbacks {
+        override fun onActivityStarted(activity: Activity) {}
+        override fun onActivityStopped(activity: Activity) {}
+        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
+        override fun onActivityResumed(activity: Activity) {
+            if (activity.isOwn()) return
+            resumedSinceStart = true
+            InAppScreen.resumed(activity)
+        }
+        override fun onActivityPaused(activity: Activity) {
+            if (!activity.isOwn()) InAppScreen.paused(activity)
+        }
+        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
+        override fun onActivityDestroyed(activity: Activity) = InAppScreen.destroyed(activity)
+    }
+
+    /** The system tells it only while the app runs; the rest of the time the next start sees it. */
+    private val zones = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = tell { it.refresh() }
+    }
+
+    init {
+        // Normally already watched since the process started, by ScreensProvider; if an app removed it, from here on.
+        (app as? Application)?.let(Screens::watch)
+        Screens.runtime = this
+        (app as? Application)?.registerActivityLifecycleCallbacks(screens)
+        scope.launch {
+            // Reading the files and the keystore takes a moment: never on the thread that started the app.
+            val (made, inApp) = withContext(Dispatchers.IO) {
+                waitForFiles()
+                val folder = folder(app)
+                val inApp = InAppStore(File(folder, "inapp.json"))
+                PushEngine(
+                    scope, transport, config.baseUrl, config.appId, config.appKey,
+                    stateFile = File(folder, "state.json"), secrets = KeystoreSecretStore(File(folder, "secret")),
+                    platform = platform, appVersion = appVersion(app), tokenOnceAllowed = options.tokenOnlyWhenAllowed,
+                    inApp = inApp, visible = { isForeground },
+                ).apply { uptime = { SystemClock.elapsedRealtime() to bootId(app) } } to inApp
+            }
+            made.onRefused = Push::refused
+            engine = made
+            // In the order they were asked for, and before any made from here on.
+            synchronized(gate) {
+                waiting?.forEach { it(made) }
+                waiting = null
+            }
+            ready.complete(made)
+            InAppScreen.use(this@Runtime, inApp)
+            // A screen that was already in front: the messages inside the app may show on it.
+            // Only if it came to the front before this started: one that came after was handed over already, and doing it
+            // again, maybe after the message was taken away, could show it again.
+            Screens.inFront?.let { screen ->
+                Handler(Looper.getMainLooper()).post {
+                    if (!resumedSinceStart && Push.runtime === this@Runtime && Screens.inFront === screen) InAppScreen.resumed(screen)
+                }
+            }
+            made.refresh()
+            launch { made.status.collect { Push.changed(this@Runtime) } }
+            withContext(Dispatchers.IO) {
+                Push.Notifications.saveEarly(app)
+                MediaLoader.sweep(app)
+                // Only the system can send this one.
+                app.registerReceiver(zones, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+            }
+        }
+    }
+
+    fun tell(command: (PushEngine) -> Unit) {
+        synchronized(gate) {
+            val early = waiting
+            if (early != null) {
+                early += command
+                return
+            }
+            engine?.let(command)
+        }
+        Push.changed(this)
+    }
+
+    /** Whether a job of the system is there for what waits; null until the first look, as one may be left from the last run. */
+    @Volatile private var syncJob: Boolean? = null
+    private val jobs = Any()
+
+    /**
+     * What waits while the app is not on the screen is left to [PushSyncJob], which the system runs once
+     * there is a connection, also after it ended the app. On the screen the SDK tries by itself.
+     */
+    fun leaveToSystem(state: PushState) {
+        val wanted = when {
+            state.pendingChanges == 0 -> false
+            !isForeground -> true
+            else -> return
+        }
+        if (syncJob == wanted) return
+        syncJob = wanted
+        // A call to the system, never on the main thread; whichever runs last does what is wanted last.
+        scope.launch(Dispatchers.IO) {
+            synchronized(jobs) { if (syncJob == true) PushSyncJob.schedule(app) else PushSyncJob.cancel(app) }
+        }
+    }
+
+    /** Null when the message does not ask for it. */
+    fun countArrival(notification: PushNotification): Job? =
+        if (notification.receipt) {
+            scope.launch {
+                val engine = ready.await()
+                engine.received(notification.messageId)
+                // Sent now if it can be: the system may end the process soon. If not, it waits with the rest.
+                withTimeoutOrNull(5_000L) { engine.confirmed(engine.mark()) }
+            }
+        } else {
+            null
+        }
+
+    fun close() {
+        if (Screens.runtime === this) Screens.runtime = null
+        (app as? Application)?.unregisterActivityLifecycleCallbacks(screens)
+        scope.cancel()
+        for (one in listOf(zones, unlocks)) try { app.unregisterReceiver(one) } catch (_: IllegalArgumentException) {}
+    }
+
+    /** The two activities of the SDK show nothing: with only them, the app is not on the screen. */
+    private fun Activity.isOwn() = this is NotificationOpenActivity || this is PermissionActivity
+
+    companion object {
+        /** Outside the backups: a restore on another phone must not bring this one's identity. */
+        fun folder(context: Context) = File(context.noBackupFilesDir, "pushroute")
+
+        private fun canReadFiles(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+            (context.getSystemService(Context.USER_SERVICE) as? UserManager)?.isUserUnlocked != false
+
+        /** An empty file, there only while the app opens the links itself. */
+        private fun ownLinks(context: Context) = File(folder(context), "own-links")
+
+        /** The [PushOptions.opensLinks] that the code of the app gave last, in this start or an earlier one. */
+        fun keptOpensLinks(context: Context): Boolean = !ownLinks(context).exists()
+
+        private fun keepOpensLinks(context: Context, open: Boolean) {
+            val file = ownLinks(context)
+            try {
+                if (open) {
+                    file.delete()
+                } else {
+                    file.parentFile?.mkdirs()
+                    file.createNewFile()
+                }
+            } catch (_: IOException) {
+                PushLog.warn("opensLinks could not be kept for the next start: is the storage full?")
+            }
+        }
+
+        /** Another at each start of the phone, from Android 7. Before it none: the phone's time is used. */
+        private fun bootId(context: Context): String =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT).toString()
+                } catch (_: Exception) {
+                    ""
+                }
+            } else {
+                ""
+            }
+
+        private fun appVersion(context: Context): String = try {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
+    }
+}
+
+/** The token of Firebase, the permission of the system and the language of the device. */
+internal class FirebasePlatform(private val app: Context) : Platform {
+    @Volatile private var warned = false
+
+    override suspend fun token(): String? = try {
+        // Without connection Firebase tries for long. What comes later reaches the service, which registers again.
+        withTimeoutOrNull(TOKEN_WAIT) {
+            suspendCancellableCoroutine { waiting ->
+                FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                    if (waiting.isActive) waiting.resume(if (task.isSuccessful) task.result else null)
+                }
+            }
+        }
+    } catch (_: IllegalStateException) {
+        if (!warned) PushLog.error("Firebase is not set up in this app (google-services.json): there is no push token, so nothing can be sent to it")
+        warned = true
+        null
+    }
+
+    override fun notificationsAllowed(): Boolean = Permissions.granted(app)
+
+    override fun language(): String = Locale.getDefault().toLanguageTag()
+
+    override fun timezone(): String? = TimeZone.getDefault().id
+
+    private companion object { const val TOKEN_WAIT = 10_000L }
+}

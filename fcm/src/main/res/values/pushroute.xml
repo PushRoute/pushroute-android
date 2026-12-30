@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The name people see in the settings of Android for the channel the SDK makes.
+         An app translates it by declaring a string with the same name. -->
+    <string name="pushroute_default_channel_name" tools:ignore="MissingTranslation">Notifications</string>
+
+    <style name="Pushroute.Invisible" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowIsFloating">true</item>
+    </style>
+
+    <!-- The window of a message inside the app: what is drawn in it is all that shows. -->
+    <style name="Pushroute.InApp" parent="android:Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+
+    <!-- What TalkBack says of the button that closes a message inside the app. An app that is in
+         another language puts a string with this name in its own resources. -->
+    <string name="pushroute_inapp_close">Close</string>
+</resources>

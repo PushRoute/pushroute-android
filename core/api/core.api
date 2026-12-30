@@ -1,0 +1,461 @@
+public final class pushroute/ChangeKind : java/lang/Enum {
+	public static final field ERASE Lpushroute/ChangeKind;
+	public static final field JOIN_GROUP Lpushroute/ChangeKind;
+	public static final field LEAVE_GROUP Lpushroute/ChangeKind;
+	public static final field LOGIN Lpushroute/ChangeKind;
+	public static final field LOGOUT Lpushroute/ChangeKind;
+	public static final field OPENING Lpushroute/ChangeKind;
+	public static final field REGISTRATION Lpushroute/ChangeKind;
+	public static final field TAGS Lpushroute/ChangeKind;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/ChangeKind;
+	public static fun values ()[Lpushroute/ChangeKind;
+}
+
+public final class pushroute/InAppButton {
+	public final fun getAction ()Lpushroute/InAppButton$Action;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/InAppButton$Action : java/lang/Enum {
+	public static final field CLOSE Lpushroute/InAppButton$Action;
+	public static final field LINK Lpushroute/InAppButton$Action;
+	public static final field PERMISSION Lpushroute/InAppButton$Action;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/InAppButton$Action;
+	public static fun values ()[Lpushroute/InAppButton$Action;
+}
+
+public final class pushroute/InAppButtonEvent {
+	public final fun getButton ()Lpushroute/InAppButton;
+	public final fun getMessage ()Lpushroute/InAppMessage;
+	public final fun preventDefault ()V
+}
+
+public final class pushroute/InAppMessage {
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getButtons ()Ljava/util/List;
+	public final fun getEvent ()Ljava/lang/String;
+	public final fun getForm ()Lpushroute/InAppMessage$Form;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun isTest ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/InAppMessage$Form : java/lang/Enum {
+	public static final field BANNER Lpushroute/InAppMessage$Form;
+	public static final field CARD Lpushroute/InAppMessage$Form;
+	public static final field FULL Lpushroute/InAppMessage$Form;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/InAppMessage$Form;
+	public static fun values ()[Lpushroute/InAppMessage$Form;
+}
+
+public final class pushroute/LogLevel : java/lang/Enum {
+	public static final field DEBUG Lpushroute/LogLevel;
+	public static final field ERROR Lpushroute/LogLevel;
+	public static final field INFO Lpushroute/LogLevel;
+	public static final field NONE Lpushroute/LogLevel;
+	public static final field VERBOSE Lpushroute/LogLevel;
+	public static final field WARN Lpushroute/LogLevel;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/LogLevel;
+	public static fun values ()[Lpushroute/LogLevel;
+}
+
+public abstract interface class pushroute/LoginProofProvider {
+	public abstract fun proof (Ljava/lang/String;)Ljava/lang/String;
+}
+
+public final class pushroute/LoginStatus : java/lang/Enum {
+	public static final field LOGGED_IN Lpushroute/LoginStatus;
+	public static final field LOGGED_OUT Lpushroute/LoginStatus;
+	public static final field LOGGING_IN Lpushroute/LoginStatus;
+	public static final field LOGGING_OUT Lpushroute/LoginStatus;
+	public static final field REFUSED Lpushroute/LoginStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/LoginStatus;
+	public static fun values ()[Lpushroute/LoginStatus;
+}
+
+public final class pushroute/PushButton {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Z)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;Z)V
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZLjava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/String;ZLjava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getDestructive ()Z
+	public final fun getIcon ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getPlaceholder ()Ljava/lang/String;
+	public final fun getReply ()Z
+	public final fun getText ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public final class pushroute/PushLog {
+	public static final field INSTANCE Lpushroute/PushLog;
+	public final fun debug (Ljava/lang/String;)V
+	public final fun error (Ljava/lang/String;)V
+	public final fun getLevel ()Lpushroute/LogLevel;
+	public final fun getSink ()Lkotlin/jvm/functions/Function2;
+	public final fun info (Ljava/lang/String;)V
+	public final fun setLevel (Lpushroute/LogLevel;)V
+	public final fun setSink (Lkotlin/jvm/functions/Function2;)V
+	public final fun warn (Ljava/lang/String;)V
+}
+
+public final class pushroute/PushNotification {
+	public static final field Companion Lpushroute/PushNotification$Companion;
+	public final fun getBadge ()Ljava/lang/Integer;
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getButtons ()Ljava/util/List;
+	public final fun getChannel ()Ljava/lang/String;
+	public final fun getCollapseId ()Ljava/lang/String;
+	public final fun getColor ()Ljava/lang/String;
+	public final fun getData ()Ljava/util/Map;
+	public final fun getGroup ()Ljava/lang/String;
+	public final fun getImage ()Ljava/lang/String;
+	public final fun getLargeIcon ()Ljava/lang/String;
+	public final fun getMessageId ()Ljava/lang/String;
+	public final fun getReceipt ()Z
+	public final fun getSilent ()Z
+	public final fun getSound ()Ljava/lang/String;
+	public final fun getSubtitle ()Ljava/lang/String;
+	public final fun getTag ()Ljava/lang/String;
+	public final fun getTitle ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+	public final fun getVideo ()Ljava/lang/String;
+	public final fun isVisible ()Z
+	public static final fun parse (Ljava/util/Map;)Lpushroute/PushNotification;
+	public final fun toJson ()Ljava/lang/String;
+}
+
+public final class pushroute/PushNotification$Companion {
+	public final fun fromJson (Ljava/lang/String;)Lpushroute/PushNotification;
+	public final fun parse (Ljava/util/Map;)Lpushroute/PushNotification;
+}
+
+public final class pushroute/PushState {
+	public static final field Companion Lpushroute/PushState$Companion;
+	public final fun component1 ()Z
+	public final fun component2 ()Z
+	public final fun component3 ()I
+	public final fun component4 ()Lpushroute/LoginStatus;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLogin ()Lpushroute/LoginStatus;
+	public final fun getPendingChanges ()I
+	public fun hashCode ()I
+	public final fun isRegistered ()Z
+	public final fun isTokenRegistered ()Z
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/PushState$Companion {
+	public final fun getUNKNOWN ()Lpushroute/PushState;
+}
+
+public final class pushroute/RefusedChange {
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getKind ()Lpushroute/ChangeKind;
+	public final fun getNames ()Ljava/util/List;
+	public final fun getStatus ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract class pushroute/TagValue {
+	public static final field Companion Lpushroute/TagValue$Companion;
+	public final fun getRaw ()Ljava/lang/Object;
+	public static final fun of (Ljava/lang/Object;)Lpushroute/TagValue;
+}
+
+public final class pushroute/TagValue$Bool : pushroute/TagValue {
+	public fun <init> (Z)V
+	public final fun component1 ()Z
+	public final fun copy (Z)Lpushroute/TagValue$Bool;
+	public static synthetic fun copy$default (Lpushroute/TagValue$Bool;ZILjava/lang/Object;)Lpushroute/TagValue$Bool;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/TagValue$Companion {
+	public final fun of (Ljava/lang/Object;)Lpushroute/TagValue;
+}
+
+public final class pushroute/TagValue$Number : pushroute/TagValue {
+	public fun <init> (D)V
+	public final fun component1 ()D
+	public final fun copy (D)Lpushroute/TagValue$Number;
+	public static synthetic fun copy$default (Lpushroute/TagValue$Number;DILjava/lang/Object;)Lpushroute/TagValue$Number;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()D
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/TagValue$Text : pushroute/TagValue {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lpushroute/TagValue$Text;
+	public static synthetic fun copy$default (Lpushroute/TagValue$Text;Ljava/lang/String;ILjava/lang/Object;)Lpushroute/TagValue$Text;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/TagValue$TextList : pushroute/TagValue {
+	public fun <init> (Ljava/util/List;)V
+	public final fun component1 ()Ljava/util/List;
+	public final fun copy (Ljava/util/List;)Lpushroute/TagValue$TextList;
+	public static synthetic fun copy$default (Lpushroute/TagValue$TextList;Ljava/util/List;ILjava/lang/Object;)Lpushroute/TagValue$TextList;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getValue ()Ljava/util/List;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/TestDeviceCode {
+	public fun <init> (Ljava/lang/String;J)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getExpiresAt ()J
+	public final fun getFormatted ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/TestDeviceCodeException : java/lang/Exception {
+	public fun <init> (Lpushroute/TestDeviceCodeException$Reason;Ljava/lang/Long;Ljava/lang/Integer;Ljava/lang/String;)V
+	public synthetic fun <init> (Lpushroute/TestDeviceCodeException$Reason;Ljava/lang/Long;Ljava/lang/Integer;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getCode ()Ljava/lang/String;
+	public final fun getReason ()Lpushroute/TestDeviceCodeException$Reason;
+	public final fun getRetryAfter ()Ljava/lang/Long;
+	public final fun getStatus ()Ljava/lang/Integer;
+}
+
+public final class pushroute/TestDeviceCodeException$Reason : java/lang/Enum {
+	public static final field NOT_A_DEVELOPMENT_BUILD Lpushroute/TestDeviceCodeException$Reason;
+	public static final field NOT_REGISTERED Lpushroute/TestDeviceCodeException$Reason;
+	public static final field OFFLINE Lpushroute/TestDeviceCodeException$Reason;
+	public static final field REFUSED Lpushroute/TestDeviceCodeException$Reason;
+	public static final field TOO_MANY_REQUESTS Lpushroute/TestDeviceCodeException$Reason;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/TestDeviceCodeException$Reason;
+	public static fun values ()[Lpushroute/TestDeviceCodeException$Reason;
+}
+
+public final class pushroute/core/CannotSendException : java/io/IOException {
+	public fun <init> (Ljava/lang/Exception;)V
+}
+
+public final class pushroute/core/HttpAnswer {
+	public fun <init> (ILjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (ILjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getRetryAfter ()Ljava/lang/String;
+	public final fun getStatus ()I
+}
+
+public final class pushroute/core/HttpKt {
+	public static final field SDK_VERSION Ljava/lang/String;
+	public static final field USER_AGENT Ljava/lang/String;
+}
+
+public final class pushroute/core/HttpRequest {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;)V
+	public final fun getBody ()Ljava/lang/String;
+	public final fun getHeaders ()Ljava/util/Map;
+	public final fun getMethod ()Ljava/lang/String;
+	public final fun getUrl ()Ljava/lang/String;
+}
+
+public abstract interface class pushroute/core/HttpTransport {
+	public abstract fun send (Lpushroute/core/HttpRequest;)Lpushroute/core/HttpAnswer;
+}
+
+public final class pushroute/core/InAppCampaign {
+	public synthetic fun <init> (Ljava/util/Map;Lpushroute/InAppMessage;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;Lpushroute/core/InAppCampaign$Palette;Lpushroute/core/InAppCampaign$Palette;JJLjava/lang/Long;Ljava/lang/Long;JJLjava/lang/Long;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAtBottom ()Z
+	public final fun getDark ()Lpushroute/core/InAppCampaign$Palette;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getImage ()Ljava/lang/String;
+	public final fun getImageAlt ()Ljava/lang/String;
+	public final fun getLight ()Lpushroute/core/InAppCampaign$Palette;
+	public final fun getMessage ()Lpushroute/InAppMessage;
+	public fun hashCode ()I
+}
+
+public final class pushroute/core/InAppCampaign$Palette {
+	public final fun getBackground ()I
+	public final fun getButton ()I
+	public final fun getButtonText ()I
+	public final fun getText ()I
+}
+
+public final class pushroute/core/InAppCenter {
+	public static final field PATIENCE J
+	public static final field SESSION J
+	public fun <init> (Lpushroute/core/InAppStage;)V
+	public final fun anotherPerson ()V
+	public final fun appIsActive ()V
+	public final fun appIsAway ()V
+	public final fun changed ()V
+	public final fun ended (Lpushroute/InAppButton;)V
+	public final fun getStore ()Lpushroute/core/InAppStore;
+	public final fun isPaused ()Z
+	public final fun pause ()V
+	public final fun resume ()V
+	public final fun setStore (Lpushroute/core/InAppStore;)V
+	public final fun trigger (Ljava/lang/String;)V
+}
+
+public final class pushroute/core/InAppReport {
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getButton ()Ljava/lang/String;
+	public final fun getCampaign ()Ljava/lang/String;
+	public final fun getEvent ()Ljava/lang/String;
+	public final fun getTicket ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface class pushroute/core/InAppStage {
+	public abstract fun allows (Lpushroute/InAppMessage;)Z
+	public abstract fun ask ()V
+	public abstract fun canAsk ()Z
+	public abstract fun clock ()J
+	public abstract fun dismiss ()V
+	public abstract fun open (Ljava/lang/String;)V
+	public abstract fun prepare (Lpushroute/core/InAppCampaign;Lkotlin/jvm/functions/Function0;)V
+	public abstract fun pressed (Lpushroute/InAppButtonEvent;)V
+	public abstract fun report (Lpushroute/core/InAppReport;)V
+	public abstract fun show (Lpushroute/core/InAppCampaign;)Z
+	public abstract fun wait (JLkotlin/jvm/functions/Function0;)V
+}
+
+public final class pushroute/core/InAppStore {
+	public fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getOnAnotherPerson ()Lkotlin/jvm/functions/Function0;
+	public final fun getOnChange ()Lkotlin/jvm/functions/Function0;
+	public final fun getPersonChanges ()I
+	public final fun save ()V
+	public final fun setOnAnotherPerson (Lkotlin/jvm/functions/Function0;)V
+	public final fun setOnChange (Lkotlin/jvm/functions/Function0;)V
+	public final fun want ()V
+}
+
+public final class pushroute/core/Inbox {
+	public static final field KEPT I
+	public fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/io/File;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun accept (Lpushroute/PushNotification;JI)Z
+	public static synthetic fun accept$default (Lpushroute/core/Inbox;Lpushroute/PushNotification;JIILjava/lang/Object;)Z
+	public final fun clear ()V
+}
+
+public abstract interface annotation class pushroute/core/InternalPushApi : java/lang/annotation/Annotation {
+}
+
+public final class pushroute/core/Json {
+	public static final field INSTANCE Lpushroute/core/Json;
+	public final fun asObject (Ljava/lang/Object;)Ljava/util/Map;
+	public final fun parse (Ljava/lang/String;)Ljava/lang/Object;
+	public final fun parseObject (Ljava/lang/String;)Ljava/util/Map;
+	public final fun write (Ljava/lang/Object;)Ljava/lang/String;
+}
+
+public final class pushroute/core/Json$Malformed : java/lang/IllegalArgumentException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public abstract interface class pushroute/core/Platform {
+	public abstract fun language ()Ljava/lang/String;
+	public abstract fun notificationsAllowed ()Z
+	public abstract fun timezone ()Ljava/lang/String;
+	public abstract fun token (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public final class pushroute/core/Platform$DefaultImpls {
+	public static fun timezone (Lpushroute/core/Platform;)Ljava/lang/String;
+}
+
+public final class pushroute/core/PushEngine {
+	public static final field DAY J
+	public static final field MAX_COUNTS I
+	public static final field MAX_LANGUAGE I
+	public static final field MAX_LIST I
+	public static final field MAX_NAME I
+	public static final field MAX_REMOVED I
+	public static final field MAX_STRIKES I
+	public static final field MAX_TAGS I
+	public static final field MAX_TEXT I
+	public static final field MAX_TOKEN I
+	public static final field MAX_USER I
+	public static final field MAX_VALUE D
+	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun confirmed (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun erase ()V
+	public final fun getDeviceId ()Ljava/lang/String;
+	public final fun getGroups ()Ljava/util/Set;
+	public final fun getLanguage ()Ljava/lang/String;
+	public final fun getOnRefused ()Lkotlin/jvm/functions/Function1;
+	public final fun getOptedIn ()Z
+	public final fun getProofProvider ()Lpushroute/LoginProofProvider;
+	public final fun getStatus ()Lkotlinx/coroutines/flow/Flow;
+	public final fun getStatusNow ()Lpushroute/PushState;
+	public final fun getTags ()Ljava/util/Map;
+	public final fun getUptime ()Lkotlin/jvm/functions/Function0;
+	public final fun getUserId ()Ljava/lang/String;
+	public final fun inApp (Lpushroute/core/InAppReport;)V
+	public final fun joinGroup (Ljava/lang/String;)V
+	public final fun leaveGroup (Ljava/lang/String;)V
+	public final fun login (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun logout ()V
+	public final fun mark ()J
+	public final fun opened (Ljava/lang/String;Ljava/lang/String;)V
+	public static synthetic fun opened$default (Lpushroute/core/PushEngine;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun optIn ()V
+	public final fun optOut ()V
+	public final fun outcome (Ljava/lang/String;Ljava/lang/Double;Ljava/lang/String;)V
+	public static synthetic fun outcome$default (Lpushroute/core/PushEngine;Ljava/lang/String;Ljava/lang/Double;Ljava/lang/String;ILjava/lang/Object;)V
+	public final fun received (Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public final fun refresh ()V
+	public final fun refreshInApp ()V
+	public final fun removeTags (Ljava/util/Collection;)V
+	public final fun setLanguage (Ljava/lang/String;)V
+	public final fun setOnRefused (Lkotlin/jvm/functions/Function1;)V
+	public final fun setProofProvider (Lpushroute/LoginProofProvider;)V
+	public final fun setTags (Ljava/util/Map;)V
+	public final fun setUptime (Lkotlin/jvm/functions/Function0;)V
+	public final fun startAgain ()V
+	public final fun testDeviceCode (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
+public abstract interface class pushroute/core/SecretStore {
+	public abstract fun read ()Ljava/lang/String;
+	public abstract fun write (Ljava/lang/String;)V
+}
+
+public final class pushroute/core/UrlConnectionTransport : pushroute/core/HttpTransport {
+	public static final field MAX_ANSWER I
+	public fun <init> ()V
+	public fun <init> (II)V
+	public synthetic fun <init> (IIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun send (Lpushroute/core/HttpRequest;)Lpushroute/core/HttpAnswer;
+}
+

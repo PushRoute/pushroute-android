@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- The modules of the SDK use what InternalPushApi marks, as the compiler is told in build.gradle.kts.
+     The lint check of androidx.annotation-experimental that androidx.core 1.13 brings does not read that. -->
+<lint>
+    <issue id="UnsafeOptInUsageError">
+        <option name="opt-in" value="pushroute.core.InternalPushApi" />
+    </issue>
+</lint>
