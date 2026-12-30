@@ -25,7 +25,7 @@ android {
         versionName = "0.5.0"
         buildConfigField("String", "PUSH_APP_ID", "\"${setting("appId", "example")}\"")
         buildConfigField("String", "PUSH_APP_KEY", "\"${setting("appKey", "")}\"")
-        buildConfigField("String", "PUSH_BASE_URL", "\"${setting("baseUrl", "https://api.push.example.com")}\"")
+        buildConfigField("String", "PUSH_BASE_URL", "\"${setting("baseUrl", "https://api.pushroute.dev")}\"")
     }
 
     buildTypes {

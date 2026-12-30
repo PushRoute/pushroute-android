@@ -3,6 +3,8 @@
 [![Release](https://img.shields.io/github/v/release/PushRoute/pushroute-android?label=release)](https://github.com/PushRoute/pushroute-android/releases)
 [![API](https://img.shields.io/badge/API-23%2B-brightgreen)](#requirements)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9%2B-purple)](#requirements)
+[![Tests](https://github.com/PushRoute/pushroute-android/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/PushRoute/pushroute-android/actions/workflows/test.yml)
+[![CodeQL](https://github.com/PushRoute/pushroute-android/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/PushRoute/pushroute-android/actions/workflows/codeql.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 The native Android SDK for [Pushroute](https://pushroute.dev): push notifications over Firebase Cloud Messaging and in-app messages, with
@@ -65,7 +67,7 @@ project uploaded.
 class MyApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.push.example.com")
+        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.pushroute.dev")
     }
 }
 ```
@@ -117,14 +119,33 @@ Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
 
 A complete app is in [example](example).
 
+## Getting help
+
+| | |
+|---|---|
+| Something fails | [Bug report](https://github.com/PushRoute/pushroute-android/issues/new?template=bug_report.yml) |
+| An idea | [Feature request](https://github.com/PushRoute/pushroute-android/issues/new?template=feature_request.yml) |
+| A question | [Question](https://github.com/PushRoute/pushroute-android/issues/new?template=question.yml) |
+| A vulnerability | In private: [SECURITY.md](SECURITY.md) |
+| Your account or private data | support@pushroute.dev |
+
+More in [SUPPORT.md](SUPPORT.md).
+
 ## Versioning
 
-[Semantic Versioning](https://semver.org). Public API is compared on every change, and a call is deprecated before it is removed. Each
-version is a [release](https://github.com/PushRoute/pushroute-android/releases) with its notes.
+[Semantic Versioning](https://semver.org). The public API is compared on every change, and a call is deprecated before it is removed. Each
+version is a [release](https://github.com/PushRoute/pushroute-android/releases) with its notes, and the [changelog](CHANGELOG.md) has them all.
 
 ## Contributing
 
-[CONTRIBUTING.md](CONTRIBUTING.md) covers setup and checks. Report vulnerabilities in private: [SECURITY.md](SECURITY.md).
+Contributions are welcome, and issues are where they start. Every change from outside comes in a pull request, with the review of a maintainer
+and every check green: tests, public API, CodeQL and dependencies. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up, each check, and
+how a version is released. Everybody follows the [code of conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Every published file is signed, and has a build provenance attestation. The code is read by CodeQL on each pull request and every week.
+Report a vulnerability in private: [SECURITY.md](SECURITY.md).
 
 ## License
 

@@ -21,7 +21,7 @@ It builds and starts with nothing else. To make it receive something:
 example.applicationId=com.example.yours     # the package name in google-services.json
 example.appId=your-app-id
 example.appKey=the-public-key-of-the-app     # never the server key
-example.baseUrl=https://api.push.example.com
+example.baseUrl=https://api.pushroute.dev
 ```
 
 What to send to see the rest (a message of the platform, `POST /v1/apps/{app}/messages`, without its audience):

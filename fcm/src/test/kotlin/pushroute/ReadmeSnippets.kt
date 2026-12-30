@@ -45,7 +45,7 @@ class LoudApp : Application() {
 class MyApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.push.example.com")
+        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.pushroute.dev")
     }
 }
 
@@ -64,7 +64,7 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
     }
 
     fun block7() {
-        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.push.example.com")
+        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.pushroute.dev")
         val id: String? = Push.deviceId     // for support; null for the first moment
     }
 
@@ -86,7 +86,7 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
     }
 
     fun block8() {
-        Push.initialize(this, "my-app", "pk_...", "https://api.push.example.com", PushOptions(tokenOnlyWhenAllowed = true))
+        Push.initialize(this, "my-app", "pk_...", "https://api.pushroute.dev", PushOptions(tokenOnlyWhenAllowed = true))
     }
 
     fun block9() {
@@ -166,7 +166,7 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
     }
 
     fun block19() {
-        Push.initialize(this, "my-app", "pk_...", "https://api.push.example.com", PushOptions(opensLinks = false))
+        Push.initialize(this, "my-app", "pk_...", "https://api.pushroute.dev", PushOptions(opensLinks = false))
         Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
     }
 

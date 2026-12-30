@@ -1,4 +1,4 @@
-# Refuses a workflow that uses an action by tag or branch: see scripts/check-pinned-actions.sh.
+# Refuses a workflow that uses an action by tag or branch (scripts/check-pinned-actions.sh), and a Gradle wrapper that is not of Gradle.
 name: actions
 
 on:
@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   pinned:
+    name: Workflows
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -18,3 +19,5 @@ jobs:
         with:
           persist-credentials: false
       - run: ./scripts/check-pinned-actions.sh
+      # The jar that starts Gradle is one that Gradle published, and not another with its name.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
