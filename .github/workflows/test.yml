@@ -31,6 +31,19 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}-${{ hashFiles('fcm/src/test/**/*.kt') }}
           restore-keys: robolectric-${{ hashFiles('gradle/libs.versions.toml') }}-
+      # The first time they are not kept yet, and Maven Central may say "too many requests" for a while: asked again until they come, from it or
+      # from the mirror that Google keeps of it. Gradle would give up at the first no.
+      - name: The Android jars of the tests
+        run: |
+          for v in 11-robolectric-6757853-i7 12-robolectric-7732740-i7 12.1-robolectric-8229987-i7 13-robolectric-9030017-i7 14-robolectric-10818077-i7 16-robolectric-13921718-i7 6.0.1_r3-robolectric-r1-i7 7.0.0_r1-robolectric-r1-i7 7.1.0_r7-robolectric-r1-i7 8.0.0_r4-robolectric-r1-i7 9-robolectric-4913185-2-i7; do
+            at=org/robolectric/android-all-instrumented/$v; mkdir -p ~/.m2/repository/$at
+            for file in android-all-instrumented-$v.jar android-all-instrumented-$v.jar.sha512 android-all-instrumented-$v.pom android-all-instrumented-$v.pom.sha512; do
+              [ -s ~/.m2/repository/$at/$file ] && continue
+              curl -fsSL --retry 4 --retry-all-errors -o ~/.m2/repository/$at/$file https://maven-central.storage-download.googleapis.com/maven2/$at/$file ||
+                curl -fsSL --retry 8 --retry-all-errors -o ~/.m2/repository/$at/$file https://repo1.maven.org/maven2/$at/$file
+            done
+            [ "$(sha512sum < ~/.m2/repository/$at/android-all-instrumented-$v.jar | cut -d' ' -f1)" = "$(cut -c1-128 ~/.m2/repository/$at/android-all-instrumented-$v.jar.sha512)" ]
+          done
       - run: ./gradlew test assembleRelease
       # What the SDK adds to an app stays under its limits.
       - run: ./scripts/sizes.sh
