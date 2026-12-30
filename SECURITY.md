@@ -10,3 +10,5 @@ first.
 
 Fixes go in a new version: the latest release is the one that gets them. A problem of the platform itself, not only of this SDK, is
 reported in the same way.
+
+The files of each version are signed with the key in [KEYS](KEYS), `9D43 C061 81A2 1B62 7F9B  FAE4 191E 5897 881F 2809`.

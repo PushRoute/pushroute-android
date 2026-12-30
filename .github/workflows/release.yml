@@ -1,0 +1,159 @@
+name: release
+
+# Every push to main is tested, and then published to https://maven.pushroute.dev as a new version, with no approval. A push whose
+# last commit says [skip ci] publishes nothing. main does not change: the version is in the commit of the tag.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One at a time, and never stopped halfway. Of several that wait, GitHub keeps the newest, which has what the others had.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.repository == 'PushRoute/pushroute-android' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/test.yml
+
+  # Until the Maven repository is live: green, with no version used and no tag.
+  not-ready:
+    needs: test
+    if: vars.MAVEN_BUCKET == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo "::notice title=Nothing was published::The tests passed. The Maven repository is not set up: the variable MAVEN_BUCKET is missing."
+          echo "Nothing was published: the variable \`MAVEN_BUCKET\` is missing. No version was used and no tag was made." >> "$GITHUB_STEP_SUMMARY"
+
+  version:
+    needs: test
+    if: vars.MAVEN_BUCKET != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: maven
+    permissions:
+      contents: read
+      id-token: write # For the role in AWS, to read which versions are there.
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      state: ${{ steps.next.outputs.state }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.MAVEN_ROLE_ARN }}
+          aws-region: us-east-1
+      - id: next
+        run: |
+          aws s3api list-objects-v2 --bucket "$MAVEN_BUCKET" --prefix dev/pushroute/ --output json > "$RUNNER_TEMP/objects.json"
+          jq -r '.Contents[]?.Key' "$RUNNER_TEMP/objects.json" > "$RUNNER_TEMP/keys"
+          scripts/version.py next "$RUNNER_TEMP/keys" > "$RUNNER_TEMP/next"
+          cat "$RUNNER_TEMP/next" >> "$GITHUB_OUTPUT"
+          tr '\n' ' ' < "$RUNNER_TEMP/next" | tee -a "$GITHUB_STEP_SUMMARY"
+        env:
+          MAVEN_BUCKET: ${{ vars.MAVEN_BUCKET }}
+
+  # Apart from the publication, so that one that stopped halfway can be ended with the same files.
+  bundle:
+    needs: version
+    if: needs.version.outputs.state == 'new'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: maven-signing
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: scripts/version.py write "$VERSION"
+      - name: Build and sign
+        run: ./gradlew mavenBundle
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+      - name: Check
+        run: |
+          export GNUPGHOME="$(mktemp -d)"
+          trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+          printf '%s\n' "$SIGNING_KEY" | gpg --batch --quiet --import
+          scripts/check-maven-bundle.py build/maven-bundle.zip "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: maven-bundle
+          path: build/maven-bundle.zip
+          if-no-files-found: error
+
+  publish:
+    needs: [version, bundle]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: maven
+    permissions:
+      contents: read
+      id-token: write # For the role in AWS, and for the attestation: no key of either is stored.
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-bundle
+          path: build
+      # Where each file came from (SLSA provenance, signed by Sigstore with the identity of this workflow). Anybody checks a
+      # file with `gh attestation verify <file> --repo PushRoute/pushroute-android`.
+      - name: The files that are attested
+        run: unzip -q build/maven-bundle.zip -d build/attested
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: |
+            build/attested/dev/pushroute/*/*/*.aar
+            build/attested/dev/pushroute/*/*/*.jar
+            build/attested/dev/pushroute/*/*/*.pom
+            build/attested/dev/pushroute/*/*/*.module
+            build/attested/dev/pushroute/*/*/*-cyclonedx.json
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: ${{ vars.MAVEN_ROLE_ARN }}
+          aws-region: us-east-1
+      - name: Publish
+        run: scripts/publish-maven.py build/maven-bundle.zip "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+        shell: bash
+        env:
+          MAVEN_BUCKET: ${{ vars.MAVEN_BUCKET }}
+          VERSION: ${{ needs.version.outputs.version }}
+
+  # After the registry: a tag says that the version is there. The same commit always gives the same tag, so once more changes nothing.
+  tag:
+    needs: [version, publish]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - run: |
+          if git rev-parse --quiet --verify "refs/tags/v$VERSION" > /dev/null; then git tag --delete "v$VERSION"; fi
+          scripts/version.py tag "$VERSION"
+          git push origin "refs/tags/v$VERSION"

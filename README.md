@@ -20,7 +20,7 @@ push token is made up.
 You need the app's id and public key from the platform, the address of the platform's API for the SDK, and the service
 account of your Firebase project loaded in the platform.
 
-**1. Add the library** (it is not published yet: [Install](#install) has its repository, and what works today), and Google's plugin:
+**1. Add the library** ([Install](#install) has its repository), and Google's plugin:
 
 ```kotlin
 // app/build.gradle.kts
@@ -52,9 +52,6 @@ names. An emulator with Google Play gets a token too. Nothing came? See
 [My notification does not arrive](#my-notification-does-not-arrive).
 
 ## Install
-
-> **Not there yet.** 0.5.0 will be the first version in <https://maven.pushroute.dev>, and until it is published the lines
-> below find nothing. Today, [build it from its sources](#from-its-sources).
 
 From 0.5.0 the library comes from our own repository, which needs no account and no token. It is one line next to the
 repositories the app has. The filter says that only our library comes from there, so that Gradle asks it for nothing else:
@@ -972,8 +969,6 @@ The same calls do the same on both, but for this:
 ## From an earlier version
 
 ### 0.5.0
-
-Not published yet: see [Install](#install).
 
 The library has another group and another home, <https://maven.pushroute.dev>: `pushroute:pushroute-fcm` is
 `dev.pushroute:pushroute-fcm`, and `pushroute:pushroute-core` is `dev.pushroute:pushroute-core`.
