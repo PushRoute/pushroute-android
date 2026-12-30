@@ -157,3 +157,16 @@ jobs:
           if git rev-parse --quiet --verify "refs/tags/v$VERSION" > /dev/null; then git tag --delete "v$VERSION"; fi
           scripts/version.py tag "$VERSION"
           git push origin "refs/tags/v$VERSION"
+      # The page of the version: what is new, and the same signed files. Apps take the library from the Maven repository.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: maven-bundle
+          path: build
+      - run: |
+          if gh release view "v$VERSION" > /dev/null 2>&1; then exit 0; fi
+          git show "v$VERSION:CHANGELOG.md" | awk -v v="$VERSION" '/^## /{on = ($2 == v); next} on' > build/notes.md
+          unzip -q build/maven-bundle.zip -d build/files
+          gh release create "v$VERSION" --verify-tag --title "$VERSION" --notes-file build/notes.md \
+            build/files/dev/pushroute/*/"$VERSION"/*.aar build/files/dev/pushroute/*/"$VERSION"/*.aar.asc
+        env:
+          GH_TOKEN: ${{ github.token }}
