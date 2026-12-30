@@ -11,7 +11,7 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 ### Another group, in our own repository
 
 `pushroute:pushroute-fcm` and `pushroute:pushroute-core` are `dev.pushroute:pushroute-fcm` and
-`dev.pushroute:pushroute-core`. They come from <https://maven.pushroute.dev>, with no token, and no longer from GitHub
+`dev.pushroute:pushroute-core`. They come from `https://maven.pushroute.dev`, with no token, and no longer from GitHub
 Packages, where 0.3.0 and 0.4.0 stay. An app adds one line for the repository. The Kotlin package is still `pushroute`:
 no code changes. An app must not have both groups: the build fails with duplicate classes. A wrapper has to change the
 group in the same version in which it asks for 0.5.0, and tell its apps to add the line: a library cannot bring its repository.

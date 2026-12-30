@@ -958,7 +958,7 @@ The same calls do the same on both, but for this:
 
 ### 0.5.0
 
-The library has another group and another home, <https://maven.pushroute.dev>: `pushroute:pushroute-fcm` is
+The library has another group and another home, `https://maven.pushroute.dev`: `pushroute:pushroute-fcm` is
 `dev.pushroute:pushroute-fcm`, and `pushroute:pushroute-core` is `dev.pushroute:pushroute-core`.
 
 1. Change the group and the version wherever the app names them, also in a version catalog, in `exclude`, in the
