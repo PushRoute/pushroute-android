@@ -24,7 +24,7 @@ dependencies { implementation("dev.pushroute:pushroute-fcm:0.5.0") }
 class MyApp : Application() {
     override fun onCreate() {
         super.onCreate()
-        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.push.example.com")
+        Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.pushroute.dev")
     }
 }
 ```
@@ -158,7 +158,7 @@ What the app may add, all optional, inside `<application>`:
 <!-- For Push.initialize(context): see Setting up. -->
 <meta-data android:name="pushroute.app_id" android:value="my-app" />
 <meta-data android:name="pushroute.app_key" android:value="pk_..." />
-<meta-data android:name="pushroute.base_url" android:value="https://api.push.example.com" />
+<meta-data android:name="pushroute.base_url" android:value="https://api.pushroute.dev" />
 <meta-data android:name="pushroute.token_only_when_allowed" android:value="true" />
 <!-- The id of the job of the system, for an app whose own jobs use 1347769160. -->
 <meta-data android:name="pushroute.sync_job_id" android:value="42" />
@@ -238,7 +238,7 @@ export ANDROID_HOME=...         # or sdk.dir in local.properties
 ### Setting up
 
 ```kotlin
-Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.push.example.com")
+Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://api.pushroute.dev")
 val id: String? = Push.deviceId     // for support; null for the first moment
 ```
 
@@ -274,7 +274,7 @@ device shows in the app at that daily registration, or with the answer to the ne
 person. To ask for it only while notifications are allowed and the switch of `optOut()` is on:
 
 ```kotlin
-Push.initialize(this, "my-app", "pk_...", "https://api.push.example.com", PushOptions(tokenOnlyWhenAllowed = true))
+Push.initialize(this, "my-app", "pk_...", "https://api.pushroute.dev", PushOptions(tokenOnlyWhenAllowed = true))
 ```
 
 Until then the device is registered as one that cannot be sent to. Firebase also makes a token on its own when the app
@@ -504,7 +504,7 @@ documentation says. Until Android has verified it, the link opens in the browser
 An app that goes to its screens by itself asks the SDK to open nothing but the app:
 
 ```kotlin
-Push.initialize(this, "my-app", "pk_...", "https://api.push.example.com", PushOptions(opensLinks = false))
+Push.initialize(this, "my-app", "pk_...", "https://api.pushroute.dev", PushOptions(opensLinks = false))
 Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
 ```
 

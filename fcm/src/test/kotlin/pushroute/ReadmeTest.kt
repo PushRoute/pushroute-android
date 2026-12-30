@@ -46,8 +46,8 @@ class ReadmeTest {
     /** One address of the platform in every example, the form the documentation and the iOS SDK use. */
     @Test fun `every example has the same address`() {
         for (path in listOf("README.md", "docs/guide.md", "fcm/src/main/kotlin/pushroute/Push.kt", "example/build.gradle.kts", "example/README.md")) {
-            val found = Regex("""https://[a-z0-9.-]*push\.example\.com[^"\s)`]*""").findAll(File(root, path).readText()).map { it.value }.toSet()
-            assertEquals(path, setOf("https://api.push.example.com"), found)
+            val found = Regex("""https://[a-z0-9.-]*api\.pushroute\.dev[^"\s)`]*""").findAll(File(root, path).readText()).map { it.value }.toSet()
+            assertEquals(path, setOf("https://api.pushroute.dev"), found)
         }
     }
 

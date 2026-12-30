@@ -1,0 +1,14 @@
+# The actions of the workflows are fixed to a commit, and this proposes the next one, once a month and together.
+# The versions of the libraries are floors, chosen for the apps that use the SDK (gradle/libs.versions.toml), and are not raised by a robot.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci
+    labels: [dependencies]

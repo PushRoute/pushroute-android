@@ -88,7 +88,7 @@ public object Push {
      * changes nothing, but for [PushOptions.opensLinks] when the app is the same.
      *
      * @param appKey the public key of the app, never its server key.
-     * @param baseUrl where the platform is, as in "https://api.push.example.com".
+     * @param baseUrl where the platform is, as in "https://api.pushroute.dev".
      */
     @JvmStatic
     public fun initialize(context: Context, appId: String, appKey: String, baseUrl: String): Unit = initialize(context, appId, appKey, baseUrl, PushOptions())
@@ -105,7 +105,7 @@ public object Push {
      * ```xml
      * <meta-data android:name="pushroute.app_id" android:value="my-app" />
      * <meta-data android:name="pushroute.app_key" android:value="pk_..." />
-     * <meta-data android:name="pushroute.base_url" android:value="https://api.push.example.com" />
+     * <meta-data android:name="pushroute.base_url" android:value="https://api.pushroute.dev" />
      * <!-- Optional, as PushOptions(tokenOnlyWhenAllowed = true). -->
      * <meta-data android:name="pushroute.token_only_when_allowed" android:value="true" />
      * ```
