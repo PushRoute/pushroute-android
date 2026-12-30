@@ -180,6 +180,21 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
         Push.Notifications.addSilentListener { message -> sync(message.data) }
     }
 
+    fun usage() {
+        // Who is using the app. The proof is a short-lived token signed by your backend.
+        Push.login(userId = "user-1", proof = proofFromYourBackend)
+
+        // Who to reach.
+        Push.User.addTags(mapOf("plan" to "pro", "level" to 3))
+        Push.User.joinGroup("offers")
+
+        // What came of it.
+        Push.trackOutcome("purchase", 19.90, id = "order-1234")
+
+        // What was tapped.
+        Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
+    }
+
     fun block22() {
         Push.trackOutcome("signup")
         Push.trackOutcome("purchase", 12.5)

@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ["build.gradle.kts", "core/src/main/kotlin/pushroute/core/Http.kt", "example/build.gradle.kts", "README.md", "CHANGELOG.md"]
+FILES = ["build.gradle.kts", "core/src/main/kotlin/pushroute/core/Http.kt", "example/build.gradle.kts", "README.md", "docs/guide.md", "CHANGELOG.md"]
 
 
 class Version(unittest.TestCase):

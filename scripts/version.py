@@ -23,7 +23,8 @@ PLACES = [
     ("core/src/main/kotlin/pushroute/core/Http.kt", rf'(SDK_VERSION: String = "){NUMBER}(")'),
     ("example/build.gradle.kts", rf'(versionName = "){NUMBER}(")'),
     ("README.md", rf"(dev\.pushroute:pushroute-fcm:){NUMBER}(\b)"),
-    ("README.md", rf"(pushroute-android/){NUMBER}(\b)"),
+    ("docs/guide.md", rf"(dev\.pushroute:pushroute-fcm:){NUMBER}(\b)"),
+    ("docs/guide.md", rf"(pushroute-android/){NUMBER}(\b)"),
 ]
 BOT = "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"
 

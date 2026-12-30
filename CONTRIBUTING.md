@@ -32,7 +32,7 @@ without being written there. A new call is written with `./gradlew updateKotlinA
 changes one has to say so in its description, and is for a major version.
 
 The example is not in the default build: `./gradlew -Pexample :example:assembleDebug` when you change it. The tests on an emulator and against
-a real server are in the [README](README.md#tests).
+a real server are in the [guide](docs/guide.md#tests).
 
 ## A change
 
@@ -48,7 +48,7 @@ What you contribute is under the [Apache License 2.0](LICENSE) of the project (i
 
 - Every check passes, and what changed has a test.
 - An app that already uses the SDK compiles and works without a change.
-- A new public call has its KDoc, its line in `CHANGELOG.md` under "Unreleased", its place in the README, and its form for Java. If the
+- A new public call has its KDoc, its line in `CHANGELOG.md` under "Unreleased", its place in the guide, and its form for Java. If the
   iOS SDK should have it too, it has an issue there.
 - What was not done or not tested is in the pull request, with its issue.
 

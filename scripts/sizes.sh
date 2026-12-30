@@ -1,6 +1,6 @@
 #!/bin/sh
 # What the SDK adds to an app, as built by `./gradlew assembleRelease`, against its limits in bytes. A change that goes over
-# says so in its pull request and moves the limit, with the README's "What the SDK adds to an app".
+# says so in its pull request and moves the limit, with the guide's "What the SDK adds to an app".
 set -eu
 check() {
     file=$(ls $1 2>/dev/null | head -1)

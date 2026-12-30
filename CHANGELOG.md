@@ -1,7 +1,7 @@
 # Changelog
 
 Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call that exists keeps working: what is
-replaced is deprecated first, never removed in the same version. The README has the how; this file has the what, for
+replaced is deprecated first, never removed in the same version. The [guide](docs/guide.md) has the how; this file has the what, for
 apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
 
 ## 0.5.0 (not published yet)
@@ -13,7 +13,7 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 Packages, where 0.3.0 and 0.4.0 stay. An app adds one line for the repository. The Kotlin package is still `pushroute`:
 no code changes. An app must not have both groups: the build fails with duplicate classes. A wrapper has to change the
 group in the same version in which it asks for 0.5.0, and tell its apps to add the line: a library cannot bring its repository.
-How: "From an earlier version" in the README.
+How: "From an earlier version" in the guide.
 
 ### What comes with each version
 
@@ -116,7 +116,7 @@ These are floors: Gradle gives the app the newest that it or any of its librarie
 ## 0.4.0
 
 Messages inside the app: `Push.InApp`, `InAppMessage`, `InAppButton`, `InAppButtonEvent`, `InAppDisplayListener`,
-`InAppButtonListener`. See "From an earlier version" in the README.
+`InAppButtonListener`. See "From an earlier version" in the guide.
 
 ## 0.3.0
 

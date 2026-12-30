@@ -1,7 +1,7 @@
 name: devices
 
 # The tests that need a device, on emulators of the oldest Android the SDK supports, the current one and the next beta.
-# Every Monday, by hand, and on a pull request that changes this file. The versions are listed in the README, under Tests.
+# Every Monday, by hand, and on a pull request that changes this file. The versions are listed in docs/guide.md, under Tests.
 on:
   schedule:
     - cron: "0 7 * * 1"
