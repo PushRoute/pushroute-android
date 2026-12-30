@@ -94,6 +94,28 @@ class Version(unittest.TestCase):
     def test_what_the_registry_has_is_used_also_with_no_tag_and_halfway(self):
         self.assertEqual(self.next("dev/pushroute/pushroute-core/1.2.0/pushroute-core-1.2.0.jar", "dev/pushroute/pushroute-core/maven-metadata.xml"), ("1.2.1", "new"))
 
+    def test_the_versions_of_another_library_of_the_same_repository_are_not_used_here(self):
+        self.assertEqual(self.next("dev/pushroute/pushroute-kmp/1.2.7/pushroute-kmp-1.2.7.jar", "dev/pushroute/pushroute-fcm-more/1.2.8/a.jar"), ("1.2.0", "new"))
+        self.assertEqual(self.next("dev/pushroute/pushroute-kmp/1.2.7/a.jar", "dev/pushroute/pushroute-fcm/1.2.0/a.aar"), ("1.2.1", "new"))
+
+    def test_a_commit_older_than_one_released_gets_no_version(self):
+        old = self.git("rev-parse", "HEAD")
+        self.push()
+        self.assertEqual(self.release(), "1.2.0")
+        self.git("checkout", "--quiet", old)
+        result = self.run_it("next")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("1.2.0 was released from a commit after this one", result.stderr)
+        self.assertEqual(result.stdout, "")
+
+    def test_an_old_run_made_again_after_a_newer_release_is_still_done(self):
+        old = self.git("rev-parse", "HEAD")
+        self.release()
+        self.push()
+        self.assertEqual(self.release(), "1.2.1")
+        self.git("checkout", "--quiet", old)
+        self.assertEqual(self.next(), ("1.2.0", "done"))
+
     def test_the_tag_has_the_version_everywhere_and_main_does_not_change(self):
         self.git("tag", "v1.2.0")
         self.push()

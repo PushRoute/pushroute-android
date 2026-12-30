@@ -6,8 +6,8 @@
     scripts/version.py tag X.Y.Z       writes it, makes the release commit on top of this one, and its tag. It pushes nothing
 
 The version in build.gradle.kts, if nobody used it yet; if somebody did, the next patch after the highest of that major.minor.
-Used is what has a tag, or a file in our Maven repository: FILE has its addresses, one on each line. `done` is a commit that
-has its release already. Everything is made from the commit alone, so the same commit always gives the same release commit.
+Used is what has a tag, or a file of this SDK in our Maven repository: FILE has its addresses, one on each line. `done` is a commit
+that has its release already. An older commit than one that was released gets none: its code would be the newest version. Everything is made from the commit alone, so the same commit always gives the same release commit.
 """
 import re
 import subprocess
@@ -26,6 +26,8 @@ PLACES = [
     ("docs/guide.md", rf"(dev\.pushroute:pushroute-fcm:){NUMBER}(\b)"),
     ("docs/guide.md", rf"(pushroute-android/){NUMBER}(\b)"),
 ]
+# What this repository publishes. Others publish under dev/pushroute/ too, with versions of their own.
+ARTIFACTS = ["pushroute-core", "pushroute-fcm"]
 BOT = "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"
 
 
@@ -59,9 +61,20 @@ def released():
     return max(mine, key=number, default=None)
 
 
+def release_after():
+    """A version that was made from a commit after this one, or None."""
+    head = git("rev-parse", "HEAD")
+    for version in sorted(tags(), key=number, reverse=True):
+        # What is after this commit and is in that release: the release commit itself is always there, so it takes another.
+        if subprocess.run(["git", "merge-base", "--is-ancestor", head, f"v{version}^{{commit}}"], capture_output=True).returncode == 0:
+            if int(git("rev-list", "--count", f"{head}..v{version}")) > 1:
+                return version
+    return None
+
+
 def in_registry(file):
     """Any file counts, also those of a publication that stopped halfway: they cannot change."""
-    return re.findall(rf"^dev/pushroute/[a-z-]+/({NUMBER})/", Path(file).read_text(), re.M) if file else []
+    return re.findall(rf"^dev/pushroute/(?:{'|'.join(ARTIFACTS)})/({NUMBER})/", Path(file).read_text(), re.M) if file else []
 
 
 def write(version):
@@ -92,6 +105,8 @@ def tag(version):
 def main(what, *rest):
     if what == "next" and len(rest) < 2:
         done = released()
+        if not done and (later := release_after()):
+            sys.exit(f"{later} was released from a commit after this one: an older one is not published as a newer version")
         print(f"version={done or after(written(), tags() + in_registry(*(rest or [None])))}\nstate={'done' if done else 'new'}")
     elif what in ("write", "tag") and len(rest) == 1 and re.fullmatch(NUMBER, rest[0]):
         (write if what == "write" else tag)(rest[0])
