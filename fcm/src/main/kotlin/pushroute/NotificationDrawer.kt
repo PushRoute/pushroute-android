@@ -2,17 +2,16 @@ package pushroute
 
 import android.annotation.SuppressLint
 import android.app.Notification
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Icon
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.service.notification.StatusBarNotification
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -50,7 +49,7 @@ internal object NotificationDrawer {
                 return post(context, notification, media)
             } catch (error: RuntimeException) {
                 // Whatever the system has against the pictures, the texts still have to show.
-                PushLog.warn("a notification could not be shown with its pictures: ${error.javaClass.simpleName}")
+                warn("a notification could not be shown with its pictures", error)
             }
         }
         try {
@@ -67,7 +66,13 @@ internal object NotificationDrawer {
         // The same tag again takes the place of the one on the screen.
         manager.notify(notification.tag, ID, build(context, notification, media).build())
         // Android groups only under a summary; without one, older versions show the children loose.
-        notification.group?.takeIf { groups }?.let { manager.notify(summaryTag(it), ID, summary(context, it, notification.channel, notification.title, notification.body, open(context, notification, null)).build()) }
+        notification.group?.takeIf { groups }?.let { manager.notify(summaryTag(it), ID, summary(context, it, notification).build()) }
+    }
+
+    private fun summary(context: Context, group: String, newest: PushNotification): NotificationCompat.Builder {
+        val icon = newest.look.smallIcon
+        val cover = NotificationLook.cover(newest.look) { base(context, newest.channel, icon) }
+        return summary(context, group, newest.channel, newest.title, newest.body, open(context, newest, null), icon).also(cover::put)
     }
 
     /**
@@ -77,7 +82,7 @@ internal object NotificationDrawer {
     private val groups: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
 
     fun build(context: Context, notification: PushNotification, media: Media): NotificationCompat.Builder {
-        val builder = base(context, notification.channel)
+        val builder = base(context, notification.channel, notification.look.smallIcon)
             .setContentTitle(notification.title)
             .setContentText(notification.body)
             // Android has no subtitle; this line next to the name of the app is the nearest thing.
@@ -92,9 +97,17 @@ internal object NotificationDrawer {
         // Before the one of the app, which is the same for every message.
         notification.color?.let { builder.setColor(Color.parseColor(it)) }
 
+        NotificationLook.put(builder, notification.look) {
+            base(context, notification.channel, notification.look.smallIcon).also { plain -> notification.color?.let { plain.setColor(Color.parseColor(it)) } }
+        }
+
         media.largeIcon?.let(builder::setLargeIcon)
         val picture = media.picture
-        if (picture != null) {
+        if (notification.conversation != null) {
+            Conversations.put(context, builder, notification, media.face)
+        } else if (media.carousel && Carousel.put(context, builder, notification)) {
+            if (media.largeIcon == null) picture?.let(builder::setLargeIcon)
+        } else if (picture != null) {
             val style = NotificationCompat.BigPictureStyle().setSummaryText(notification.body)
             if (media.moving != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) style.bigPicture(Icon.createWithContentUri(media.moving)) else style.bigPicture(picture)
             // With no small picture of its own: the large one, small while closed and only large once opened.
@@ -103,8 +116,8 @@ internal object NotificationDrawer {
                 style.bigLargeIcon(null as Bitmap?)
             }
             builder.setStyle(style)
-        } else if (notification.body != null) {
-            builder.setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
+        } else {
+            builder.setStyle(NotificationLook.list(notification.look) ?: notification.body?.let { NotificationCompat.BigTextStyle().bigText(it) })
         }
         for (button in notification.buttons) builder.addAction(action(context, notification, button))
         notification.group?.takeIf { groups }?.let { builder.setGroup(it).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setDeleteIntent(removed(context, notification.tag, it)) }
@@ -112,13 +125,13 @@ internal object NotificationDrawer {
         notification.badge?.takeIf { it > 0 }?.let(builder::setNumber)
 
         when (val sound = notification.sound) {
-            null, "default" -> builder.setDefaults(NotificationCompat.DEFAULT_ALL)
+            null, "default" -> NotificationLook.alert(builder, notification.look, NotificationCompat.DEFAULT_ALL)
             "none" -> builder.setSilent(true)
             else -> {
                 // From Android 8 on the sound is the channel's, and this is ignored.
                 val resource = resource(context, sound.substringBeforeLast('.'), "raw")
-                if (resource == 0) builder.setDefaults(NotificationCompat.DEFAULT_ALL)
-                else builder.setSound(Uri.parse("android.resource://${context.packageName}/$resource")).setDefaults(NotificationCompat.DEFAULT_LIGHTS or NotificationCompat.DEFAULT_VIBRATE)
+                if (resource != 0) builder.setSound(Uri.parse("android.resource://${context.packageName}/$resource"))
+                NotificationLook.alert(builder, notification.look, if (resource == 0) NotificationCompat.DEFAULT_ALL else NotificationCompat.DEFAULT_LIGHTS or NotificationCompat.DEFAULT_VIBRATE)
             }
         }
         return builder
@@ -140,7 +153,7 @@ internal object NotificationDrawer {
 
     /** By name because the name is all a message can carry. 0 when the app has none. */
     @SuppressLint("DiscouragedApi")
-    private fun resource(context: Context, name: String?, type: String): Int =
+    fun resource(context: Context, name: String?, type: String): Int =
         // A name that is a number would be taken for the number of any resource of the app.
         if (name == null || name.isEmpty() || name[0] in '0'..'9') 0 else context.resources.getIdentifier(name, type, context.packageName)
 
@@ -149,23 +162,27 @@ internal object NotificationDrawer {
      * newest notification. It does not go away with the tap, as Android would take the
      * others with it: [dismiss] looks at what is left.
      */
-    private fun summary(context: Context, group: String, channel: String?, title: CharSequence?, text: CharSequence?, tap: PendingIntent?): NotificationCompat.Builder =
-        base(context, channel).setGroup(group).setGroupSummary(true)
+    private fun summary(context: Context, group: String, channel: String?, title: CharSequence?, text: CharSequence?, tap: PendingIntent?, icon: String? = null): NotificationCompat.Builder =
+        base(context, channel, icon).setGroup(group).setGroupSummary(true)
             .setContentTitle(title).setContentText(text).setContentIntent(tap)
             // The children already made their sound.
             .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setOnlyAlertOnce(true)
 
-    private fun base(context: Context, channel: String?): NotificationCompat.Builder {
-        val builder = NotificationCompat.Builder(context, channel(context, channel)).setSmallIcon(icon(context))
+    private fun base(context: Context, channel: String?, icon: String? = null): NotificationCompat.Builder {
+        val builder = NotificationCompat.Builder(context, channel(context, channel)).setSmallIcon(resource(context, icon, "drawable").takeIf { it != 0 } ?: icon(context))
         color(context)?.let(builder::setColor)
         return builder
     }
+
+    /** The notification of this message, or of another in its place, if it is on the screen. */
+    fun shown(context: Context, notification: PushNotification): StatusBarNotification? =
+        context.notifications?.activeNotifications?.firstOrNull { it.tag == notification.tag && it.id == ID }
 
     fun summaryTag(group: String) = "pushroute.group.$group"
 
     /** Takes off the screen what the SDK put there: messages and the summaries of their groups, never the app's own. How many went. */
     fun clearAll(context: Context): Int {
-        val system = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return 0
+        val system = context.notifications ?: return 0
         val ours = try {
             system.activeNotifications.filter {
                 it.id == ID && (it.notification.extras.containsKey(MediaLoader.EXTRA_MESSAGE) || it.tag?.startsWith(summaryTag("")) == true)
@@ -183,7 +200,7 @@ internal object NotificationDrawer {
     private fun channel(context: Context, wanted: String?): String {
         val manager = NotificationManagerCompat.from(context)
         if (wanted != null && manager.getNotificationChannelCompat(wanted) != null) return wanted
-        val apps = metaText(context, META_CHANNEL)
+        val apps = context.metaData.text(META_CHANNEL)
         if (apps != null && manager.getNotificationChannelCompat(apps) != null) return apps
         if (manager.getNotificationChannelCompat(DEFAULT_CHANNEL) == null) {
             manager.createNotificationChannel(
@@ -194,32 +211,21 @@ internal object NotificationDrawer {
         return DEFAULT_CHANNEL
     }
 
-    private fun icon(context: Context): Int = metaData(context, META_ICON) ?: R.drawable.pushroute_ic_notification
+    fun icon(context: Context): Int = resourceOf(context, META_ICON) ?: R.drawable.pushroute_ic_notification
 
-    private fun color(context: Context): Int? = metaData(context, META_COLOR)?.let {
+    fun color(context: Context): Int? = resourceOf(context, META_COLOR)?.let {
         try { ContextCompat.getColor(context, it) } catch (_: RuntimeException) { null }
     }
 
-    @Suppress("DEPRECATION")
-    private fun metaText(context: Context, name: String): String? = try {
-        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.get(name)?.toString()?.trim()?.takeIf { it.isNotEmpty() }
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    }
-
-    private fun metaData(context: Context, name: String): Int? = try {
-        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getInt(name, 0)?.takeIf { it != 0 }
-    } catch (_: PackageManager.NameNotFoundException) {
-        null
-    }
+    private fun resourceOf(context: Context, name: String): Int? = context.metaData?.getInt(name, 0)?.takeIf { it != 0 }
 
     /**
      * Straight to an activity: since Android 12 a notification may not start one
      * through a service or a receiver. Each has its own address, or the last one
      * drawn would change where the others lead.
      */
-    fun open(context: Context, notification: PushNotification, button: PushButton?): PendingIntent {
-        val intent = intent(context, NotificationOpenActivity::class.java, notification, button)
+    fun open(context: Context, notification: PushNotification, button: PushButton?, picture: Int? = null): PendingIntent {
+        val intent = intent(context, NotificationOpenActivity::class.java, notification, button, picture)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         // Immutable: nobody else can fill in or change what it opens.
         return PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
@@ -229,7 +235,7 @@ internal object NotificationDrawer {
     private fun removed(context: Context, tag: String, group: String): PendingIntent = PendingIntent.getBroadcast(
         context, 0,
         Intent(context, NotificationActionReceiver::class.java).setAction(ACTION_REMOVED)
-            .setData(Uri.Builder().scheme("pushroute").authority("removed").appendPath(tag).build()).putExtra(EXTRA_GROUP, group),
+            .setData(address("removed", tag)).putExtra(EXTRA_GROUP, group),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 
@@ -245,11 +251,12 @@ internal object NotificationDrawer {
         return PendingIntent.getBroadcast(context, 0, intent, change or PendingIntent.FLAG_UPDATE_CURRENT)
     }
 
-    private fun intent(context: Context, target: Class<*>, notification: PushNotification, button: PushButton?): Intent =
+    private fun intent(context: Context, target: Class<*>, notification: PushNotification, button: PushButton?, picture: Int? = null): Intent =
         Intent(context, target)
-            .setData(Uri.Builder().scheme("pushroute").authority("open").appendPath(notification.tag).apply { button?.let { appendPath(it.id) } }.build())
+            .setData(address("open", notification.tag, button?.id, picture?.let { "picture" }, picture?.toString()))
             .putExtra(EXTRA_NOTIFICATION, notification.toJson())
             .putExtra(EXTRA_BUTTON, button?.id)
+            .putExtra(Carousel.EXTRA_PICTURE, picture ?: -1)
 
     /**
      * The notification stays, with what was written under it, which is how the system knows
@@ -257,23 +264,24 @@ internal object NotificationDrawer {
      * the buttons only the ones that ask stay: Android shows what was written only next to one.
      */
     fun replied(context: Context, notification: PushNotification, text: String) {
-        val system = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
         try {
-            val there = system?.activeNotifications?.firstOrNull { it.tag == notification.tag && it.id == ID }
+            val there = shown(context, notification)
             if (there != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 // Before and not on the builder: one made from a notification keeps its buttons when told to have none.
                 there.notification.actions = there.notification.actions?.filter { !it.remoteInputs.isNullOrEmpty() }?.toTypedArray()
-                val before = there.notification.extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY).orEmpty()
                 // Made from the one on the screen, so its pictures are not fetched again.
-                val again = Notification.Builder.recoverBuilder(context, there.notification)
-                    .setRemoteInputHistory((listOf<CharSequence>(text) + before).take(MAX_REPLIES).toTypedArray()).setOnlyAlertOnce(true).build()
-                system.notify(notification.tag, ID, again)
+                val again = Notification.Builder.recoverBuilder(context, there.notification).setOnlyAlertOnce(true)
+                if (notification.conversation == null || !Conversations.replied(again, text)) {
+                    val before = there.notification.extras.getCharSequenceArray(Notification.EXTRA_REMOTE_INPUT_HISTORY).orEmpty()
+                    again.setRemoteInputHistory((listOf<CharSequence>(text) + before).take(MAX_REPLIES).toTypedArray())
+                }
+                context.notifications?.notify(notification.tag, ID, again.build())
                 return
             }
         } catch (_: SecurityException) {
             // The permission was taken back meanwhile.
         } catch (error: RuntimeException) {
-            PushLog.warn("a notification could not be updated after its reply: ${error.javaClass.simpleName}")
+            warn("a notification could not be updated after its reply", error)
         }
         dismiss(context, notification)
     }
@@ -288,7 +296,7 @@ internal object NotificationDrawer {
     @SuppressLint("MissingPermission")
     fun refreshSummary(context: Context, group: String, gone: String? = null) {
         val manager = NotificationManagerCompat.from(context)
-        val system = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val system = context.notifications ?: return
         try {
             val shown = system.activeNotifications
             // The person took the whole group away: it must not come back.
@@ -307,7 +315,7 @@ internal object NotificationDrawer {
                 summary(
                     context, group, NotificationCompat.getChannelId(left),
                     left.extras.getCharSequence(NotificationCompat.EXTRA_TITLE), left.extras.getCharSequence(NotificationCompat.EXTRA_TEXT), left.contentIntent,
-                ).build(),
+                ).also(NotificationLook.cover(context, left)::put).build(),
             )
         } catch (_: RuntimeException) {
             // The system does not say what is on the screen, or notifications are no longer allowed: the summary stays as it is.

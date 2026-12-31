@@ -2,6 +2,12 @@ package pushroute
 
 import pushroute.core.InternalPushApi
 import pushroute.core.Json
+import pushroute.core.list
+import pushroute.core.long
+import pushroute.core.matching
+import pushroute.core.objects
+import pushroute.core.shown
+import pushroute.core.string
 
 /** One of the buttons under a notification. */
 public class PushButton @JvmOverloads constructor(
@@ -48,11 +54,24 @@ public class PushNotification internal constructor(
     public val video: String? = null,
     /** The small picture beside the texts: an avatar, a crest. */
     public val largeIcon: String? = null,
-    /** The accent of the notification, as in "#4A8C3F". */
+    /** The accent of the notification, as in "#3366CC". */
     public val color: String? = null,
+    /** The rest of how Android shows it. */
+    public val look: PushLook = PushLook.read(emptyMap()),
+    /** 2 to 5 pictures to go through inside the notification, or none. */
+    public val carousel: List<PushPicture> = emptyList(),
+    /** Who writes, in a message of a chat. */
+    public val conversation: PushConversation? = null,
 ) {
-    /** A later message with the same one takes the place of this one on the screen. */
-    public val tag: String get() = collapseId ?: messageId
+    /**
+     * A later message with the same one takes the place of this one on the screen. The messages of a conversation
+     * share it, and each goes under the one before.
+     */
+    public val tag: String get() {
+        // The platform sends the id of the message when it was given none.
+        val own = collapseId?.takeIf { it != messageId }
+        return own ?: conversation?.let { "pushroute.conversation.${it.id}" } ?: messageId
+    }
 
     /** True when there is a notification to draw. */
     public val isVisible: Boolean get() = !silent && (title != null || body != null)
@@ -60,37 +79,50 @@ public class PushNotification internal constructor(
     /** As one text, to travel inside the intent of a notification. */
     @InternalPushApi
     public fun toJson(): String = Json.write(
-        linkedMapOf(
+        mapOf(
             "id" to messageId, "title" to title, "body" to body, "subtitle" to subtitle, "url" to url, "data" to data,
-            "image" to image, "buttons" to buttons.map { linkedMapOf("id" to it.id, "text" to it.text, "url" to it.url, "reply" to it.reply, "placeholder" to it.placeholder, "destructive" to it.destructive, "icon" to it.icon) },
+            "image" to image, "buttons" to buttons.map { mapOf("id" to it.id, "text" to it.text, "url" to it.url, "reply" to it.reply, "placeholder" to it.placeholder, "destructive" to it.destructive, "icon" to it.icon) },
             "group" to group, "channel" to channel, "sound" to sound, "badge" to badge, "collapseId" to collapseId,
             "silent" to silent, "receipt" to receipt, "video" to video, "largeIcon" to largeIcon, "color" to color,
-        ),
+            "carousel" to carousel.map { it.fields() }, "conversation" to conversation?.fields(),
+        ) + look.fields(),
     )
 
     public companion object {
         private val id = Regex("[A-Za-z0-9_-]{1,64}")
         private val drawable = Regex("[A-Za-z0-9_.-]{1,64}")
-        private val rgb = Regex("#[0-9A-Fa-f]{6}")
+        internal val rgb = Regex("#[0-9A-Fa-f]{6}")
         private val scheme = Regex("([A-Za-z][A-Za-z0-9+.-]*):.*")
 
         /**
          * A link with one of these could run code, read a file of the app or start a screen
-         * that is not exported. The server refuses them; a message may come from an older one.
+         * that is not exported, and `http` goes in the clear. The server refuses them; a message may come from an older one.
          */
-        private val dangerous = setOf("javascript", "data", "file", "content", "intent", "android-app", "blob", "about")
+        private val dangerous = setOf("http", "javascript", "data", "file", "content", "intent", "android-app", "blob", "about")
 
         /** The data of a Firebase message. Null when it is not a message of this platform. */
         @JvmStatic
-        public fun parse(data: Map<String, String>): PushNotification? {
+        public fun parse(data: Map<String, String>): PushNotification? = parse(data) { _, _ -> null }
+
+        /** [say] answers the text that the app has for a key, with its arguments, or null: then the one of the message stays. */
+        @InternalPushApi
+        public fun parse(data: Map<String, String>, say: (String, List<String>) -> String?): PushNotification? {
             // Firebase carries 4 KB: far more than that is no message, and reading it could end the memory.
             val push = data["push"]?.takeIf { it.length <= MAX_PAYLOAD }?.let(Json::parseObject) ?: return null
             return read(
                 push,
-                title = data["title"], body = data["body"], subtitle = data["subtitle"], sound = data["sound"],
+                title = own(push, "title", say) ?: data["title"], body = own(push, "body", say) ?: data["body"],
+                subtitle = own(push, "subtitle", say) ?: data["subtitle"], sound = data["sound"],
                 badge = data["badge"]?.trim()?.toIntOrNull(), collapseId = data["collapseId"],
                 silent = data["silent"]?.trim().equals("true", ignoreCase = true),
             )
+        }
+
+        private fun own(push: Map<String, Any?>, text: String, say: (String, List<String>) -> String?): String? {
+            val key = push.string("${text}Key").filled()?.takeIf { it.length <= MAX_KEY } ?: return null
+            val args = push.list("${text}Args")
+            // With one missing, the rest would go in the place of another.
+            return if (args.size <= MAX_ARGS && args.all { it is String }) say(key, args.map { it as String }).filled() else null
         }
 
         /** What [toJson] wrote. */
@@ -99,8 +131,8 @@ public class PushNotification internal constructor(
             val all = Json.parseObject(text) ?: return null
             return read(
                 all,
-                title = all["title"] as? String, body = all["body"] as? String, subtitle = all["subtitle"] as? String,
-                sound = all["sound"] as? String, badge = (all["badge"] as? Long)?.toInt(), collapseId = all["collapseId"] as? String,
+                title = all.string("title"), body = all.string("body"), subtitle = all.string("subtitle"),
+                sound = all.string("sound"), badge = all.long("badge")?.toInt(), collapseId = all.string("collapseId"),
                 silent = all["silent"] == true,
             )
         }
@@ -108,7 +140,7 @@ public class PushNotification internal constructor(
         private fun read(
             push: Map<String, Any?>, title: String?, body: String?, subtitle: String?, sound: String?, badge: Int?, collapseId: String?, silent: Boolean,
         ): PushNotification? {
-            val messageId = (push["id"] as? String)?.takeIf(id::matches) ?: return null
+            val messageId = push.matching("id", id) ?: return null
             return PushNotification(
                 messageId = messageId,
                 title = title.shown(), body = body.shown(), subtitle = subtitle.shown(),
@@ -116,14 +148,16 @@ public class PushNotification internal constructor(
                 data = Json.asObject(push["data"])?.let(::texts).orEmpty(),
                 // Only over TLS: the picture is fetched by the SDK itself.
                 image = secure(push["image"]), video = secure(push["video"]), largeIcon = secure(push["largeIcon"]),
-                color = (push["color"] as? String)?.takeIf(rgb::matches),
+                color = push.matching("color", rgb),
                 // Two with one id could not be told apart, here nor by the app.
-                buttons = (push["buttons"] as? List<*>).orEmpty().mapNotNull(::button).distinctBy { it.id }.take(MAX_BUTTONS),
-                group = (push["group"] as? String).filled(), channel = (push["channel"] as? String).filled(),
+                buttons = push.objects("buttons").mapNotNull(::button).distinctBy { it.id }.take(MAX_BUTTONS),
+                group = push.string("group").filled(), channel = push.string("channel").filled(),
                 sound = sound.filled(), badge = badge?.takeIf { it in 0..MAX_BADGE }, collapseId = collapseId.filled(),
                 silent = silent,
                 // Only a plain true: a text or a number here is a server this SDK does not know.
                 receipt = push["receipt"] == true,
+                look = PushLook.read(push),
+                carousel = readCarousel(push), conversation = readConversation(push["conversation"]),
             )
         }
 
@@ -145,16 +179,15 @@ public class PushNotification internal constructor(
 
         private fun isBreak(c: Char): Boolean = c.isWhitespace() || c.isISOControl()
 
-        private fun button(value: Any?): PushButton? {
-            val fields = Json.asObject(value) ?: return null
-            val buttonId = (fields["id"] as? String)?.takeIf(id::matches) ?: return null
-            val text = (fields["text"] as? String).filled() ?: return null
+        private fun button(fields: Map<String, Any?>): PushButton? {
+            val buttonId = fields.matching("id", id) ?: return null
+            val text = fields.shown("text", MAX_TEXT) ?: return null
             val reply = fields["reply"] == true
             return PushButton(
-                buttonId, text.take(MAX_TEXT), if (reply) null else link(fields["url"]), reply,
-                placeholder = if (reply) (fields["placeholder"] as? String).filled()?.take(MAX_PLACEHOLDER) else null,
+                buttonId, text, if (reply) null else link(fields["url"]), reply,
+                placeholder = if (reply) fields.shown("placeholder", MAX_PLACEHOLDER) else null,
                 destructive = fields["destructive"] == true,
-                icon = (fields["icon"] as? String)?.takeIf(drawable::matches),
+                icon = fields.matching("icon", drawable),
             )
         }
 
@@ -167,6 +200,8 @@ public class PushNotification internal constructor(
             return result
         }
 
+        private const val MAX_KEY = 128
+        private const val MAX_ARGS = 10
         private const val MAX_URL = 2_048
         private const val MAX_PAYLOAD = 64 * 1024
         private const val MAX_TEXT = 4_096

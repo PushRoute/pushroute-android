@@ -38,6 +38,7 @@ internal object Screens : Application.ActivityLifecycleCallbacks {
         }
     }
 
+    /** The two activities of the SDK show nothing: with only them, the app is not on the screen. */
     private fun Activity.isOwn() = this is NotificationOpenActivity || this is PermissionActivity
 
     override fun onActivityStarted(activity: Activity) {
@@ -51,16 +52,19 @@ internal object Screens : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityResumed(activity: Activity) {
-        if (!activity.isOwn()) front = WeakReference(activity)
+        if (activity.isOwn()) return
+        front = WeakReference(activity)
+        runtime?.resumed(activity)
     }
 
     override fun onActivityPaused(activity: Activity) {
         if (front.get() === activity) front.clear()
+        runtime?.let { InAppScreen.paused(activity) }
     }
 
     override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
     override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-    override fun onActivityDestroyed(activity: Activity) {}
+    override fun onActivityDestroyed(activity: Activity) { runtime?.let { InAppScreen.destroyed(activity) } }
 }
 
 /**

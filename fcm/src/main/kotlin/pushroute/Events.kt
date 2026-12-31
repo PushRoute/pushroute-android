@@ -7,6 +7,8 @@ public class ClickEvent internal constructor(
     public val button: PushButton?,
     /** What the person wrote, for a button that asks for a text. It goes to the app and nowhere else. */
     public val replyText: String? = null,
+    /** The picture of the carousel that was tapped. Null when it was the notification itself, or a button. */
+    public val picture: PushPicture? = null,
 ) {
     /** The id of [button]. */
     public val buttonId: String? get() = button?.id
@@ -14,10 +16,10 @@ public class ClickEvent internal constructor(
     public val data: Map<String, String> get() = notification.data
     /**
      * Where the tap leads: the link of the button, or the one of the message for a tap on the
-     * notification. Null for a button with no link, which only answers; the link of the
+     * notification, or of the picture of a carousel. Null for a button with no link, which only answers; the link of the
      * message is still in [notification].
      */
-    public val url: String? get() = if (button != null) button.url else notification.url
+    public val url: String? get() = if (button != null) button.url else picture?.url ?: notification.url
 }
 
 /**

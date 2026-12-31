@@ -18,13 +18,29 @@ class RecordingTransport : HttpTransport {
     @Volatile var refusesTags = false
     /** Answered to a call instead of the usual. */
     val answers = java.util.concurrent.ConcurrentHashMap<String, String>()
+    /** What time it is at the server, in milliseconds. 0: it does not say. */
+    @Volatile var date = 0L
 
-    override fun send(request: HttpRequest): HttpAnswer {
+    /** Answered to a call with this status and no known reason. */
+    val refused = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** How many times more a call is answered as by a server that lost the device. */
+    val unknown = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    override fun send(request: HttpRequest): HttpAnswer = answer(request).also { it.date = date }
+
+    private fun answer(request: HttpRequest): HttpAnswer {
         if (offline) throw IOException("no connection")
         calls += request.method + " " + request.url.removePrefix("https://push.test/v1/apps/app_1/")
         bodies += request.body.orEmpty()
         open += request.headers["X-App-Open"]
+        val left = unknown[calls.last()] ?: 0
+        if (left > 0) {
+            unknown[calls.last()] = left - 1
+            return HttpAnswer(404, """{"error":"unknown device","code":"unknown_device"}""")
+        }
         if (refusesTags && request.method == "PATCH") return HttpAnswer(400, """{"error":"no","code":"invalid"}""")
+        refused[request.method + " " + request.url.removePrefix("https://push.test/v1/apps/app_1/")]?.let { return HttpAnswer(it, """{"error":"no"}""") }
         answers[calls.last()]?.let { return HttpAnswer(200, it) }
         // JSON that is not a device: the SDK keeps what it asked for. A page instead of JSON would be no answer at all.
         return if (request.method == "POST") HttpAnswer(204, "") else HttpAnswer(200, "null")

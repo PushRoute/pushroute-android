@@ -4,7 +4,54 @@ Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call t
 replaced is deprecated first, never removed in the same version. The [guide](docs/guide.md) has the how; this file has the what, for
 apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
 
-## Unreleased
+## 0.6.0 (2026-12-31)
+
+### Added
+
+- **Widgets that the backend has drawn again**: a message with `refreshWidgets` asks the widgets of the app to update, those of Glance too.
+  There is no call for it. The SDK tells the platform whether there is a widget on the home screen. Such a message does not go to the silent
+  listeners. A wrapper has nothing to pass on.
+- **Incoming calls**, in a library of its own, `dev.pushroute:pushroute-calls`: your backend makes the phone ring with the call
+  notification of the system, also with the app closed. `PushCalls.start` with a `PushCallsListener`, `PushCalls.ended`, `answer`, `decline`,
+  `isRinging`, `callOf`, `canUseFullScreen` and `openFullScreenSettings`, and `PushCall`. An app that does not add it gets neither its code
+  nor the permission `USE_FULL_SCREEN_INTENT`. The platform does not offer them yet. A wrapper passes on `onAnswered`, `onEnded` and
+  `PushCall.toMap()`, starts it in `Application.onCreate`, and keeps it in a package of its own.
+- **A carousel of pictures**: a message with `carousel` shows 2 to 5 pictures, each with its title and its link, that a person goes through
+  without opening the app. `ClickEvent.picture` says which one was tapped and `PushNotification.carousel` has them all, as `PushPicture`.
+  A wrapper passes on `picture`.
+- **Messages of a chat**: with `conversation`, the notification shows who writes, their photo and the messages before, among the
+  conversations of Android 11 and later. `PushNotification.conversation` has it, as `PushConversation` with a `PushPerson`. `PushNotification.tag` is one for
+  each conversation. A wrapper has nothing to pass on.
+- A message may say what a locked phone shows (`androidVisibility`, `androidPublicText`), a list of lines (`androidLines`), that
+  the notification stays (`androidOngoing`) or leaves by itself (`androidTimeoutSeconds`), that it is not for the watch
+  (`androidLocalOnly`), the time it shows (`androidEventAt`), its small icon (`androidSmallIcon`), what a screen reader says
+  (`androidTicker`) and, for Android 7.1 and earlier, the vibration and the light. The SDK does all of it: an app or a wrapper has
+  nothing to pass on.
+- A message may name a text of the app instead of saying it: `titleKey`, `bodyKey` and `subtitleKey`, with `titleArgs`, `bodyArgs` and
+  `subtitleArgs`. The SDK looks in the string resources, in the language of the phone, and shows the text of the message if there
+  is none. `title`, `body` and `subtitle` of a `PushNotification` in the listeners are the ones that it shows. A wrapper has nothing to do.
+- A message with `androidDirectBoot` shows before the first unlock after a restart, in an app that adds
+  `com.google.firebase:firebase-messaging-directboot`. Without that library nothing changes. A wrapper has nothing to pass on.
+- `PushNotification.look`, a `PushLook` with all of that, for an app that draws its own.
+- `PushVisibility`: `PUBLIC`, `PRIVATE` and `SECRET`.
+- Notification channels. `Push.Notifications.createChannel(context, PushChannel)` answers whether it is there; `deleteChannel(context, id)`,
+  `createChannelGroup(context, id, name, description?)` and `deleteChannelGroup(context, id)`. A `PushChannel(id, name)` has
+  `description`, `importance` (`PushImportance`: `NONE`, `MIN`, `LOW`, `DEFAULT`, `HIGH`), `group`, `sound`, `vibrates`, `vibration`,
+  `light`, `badge`, `visibility` and `bypassDnd`. A wrapper has to pass on these four calls: iOS has no channels.
+
+### Changed
+
+- `Push.initialize` called again with another app id, key or address goes on with it at once, as on iOS. It was ignored, with a warning,
+  until the app started again. Another app id is a new device with nothing of the last one, which is erased from the app it was
+  of. It is said again for up to 30 days to a server that does not answer, and neither the rest nor `Push.eraseData()` waits for it. The app given in code wins over the one of the manifest also when a message or a tap starts the app, until the manifest
+  changes. A wrapper whose options name another app than the manifest now gets the one of the options.
+- A link with `http://` is dropped, as on iOS and as the platform does: `url` is null in the message, its buttons and its pictures.
+  Before, one from an older platform opened in the browser.
+- The library is smaller: the `core` jar by 5 % and the `fcm` aar by 11 %, and do the same.
+- What happened with a message inside the app says how many seconds ago it was when it waited for a connection, as an opening and an
+  outcome do.
+- A tap on a notification with `androidOngoing` does not take it away. One of its buttons does.
+- The summary of a group has the visibility, the small icon and the rule about the watch of its newest notification.
 
 ## 0.5.0 (2026-12-30)
 
@@ -41,6 +88,8 @@ provenance attestation of the workflow that built it: `gh attestation verify <fi
 - A message inside the app whose button was pressed as the phone turned does not come back in the new screen, and a picture that
   comes late does not go into another message.
 - How many times a message inside the app was shown is not lost when two parts of the SDK write it at the same moment.
+- A message with a short `ttlSeconds` shows on a phone whose clock is ahead, and one after its time does not show on a phone whose
+  clock is behind. The SDK compares with the time that the answers of the platform say.
 - A button whose id is `-` no longer takes the place of the tap on its notification.
 
 ### Added
@@ -68,12 +117,22 @@ on the main thread unless it says otherwise.
 | `Push.Notifications.openSettings(context: Context): Boolean` | Opens the system's settings of the app's notifications (Android 8 and later), or of the app. False when the phone has no such screen. |
 | `PushFcm.onNewToken(token: String)` | The same as `onNewToken()`, so that `FirebaseMessagingService.onNewToken(token)` can pass it on as it comes. |
 | `PushSyncJob` | A `JobService` in the manifest of the library. Not for the app to call. |
+| `Push.Activities.follow(type: String)`, `unfollow(type: String)` | The backend may start live activities of a type here, also with the app closed. Needs a platform that has them for Android; with an older one nothing shows. |
+| `Push.Activities.show(id: String)`, `stop(id: String)` | Shows one that the person asked for, or takes it away for good. |
+| `Push.Activities.setDrawer(drawer: LiveActivityDrawer?)` | `LiveActivityDrawer.draw(context, activity: LiveActivity, builder: Notification.Builder): Notification?`, for an app that draws its own. |
+| `Push.Activities.arePromoted: Boolean` | Whether Android raises them as Live Updates on this phone. |
+| `LiveActivity`, `LiveActivityProgress`, `LiveActivityButton` | What the backend says of an activity. |
+| `LiveActivityReceiver` | A receiver in the manifest of the library. Not for the app to call. |
 
 New entries of the manifest, all optional: `pushroute.app_id`, `pushroute.app_key`, `pushroute.base_url`,
 `pushroute.token_only_when_allowed` (boolean) and `pushroute.sync_job_id` (integer, default `1347769160`).
 
 ### Changed
 
+- The proof of a login stays in memory once the platform has taken it, as in the SDK for iOS. The state of the SDK on the disk
+  has only the proof of a login that waits for a connection, until it is answered. When the platform needs one after the app
+  starts again, the SDK asks the provider of `setLoginProofProvider`, or waits for the next `login`: an app should have a
+  provider, or call `login` at each start.
 - `initialize` in a second process of the app says in the log that it should be called only in the main one.
 - Every call says the version of the library, in `User-Agent: pushroute-android/0.5.0`. Nothing of the phone nor of the app goes with it.
 - Receipts wait like the rest: the arrival of a message, when the platform asks for it, is kept and sent after a wait

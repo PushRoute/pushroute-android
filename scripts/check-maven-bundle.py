@@ -17,7 +17,7 @@ import zipfile
 from pathlib import Path
 
 GROUP = "dev.pushroute"
-MODULES = {"pushroute-core": "jar", "pushroute-fcm": "aar"}
+MODULES = {"pushroute-core": "jar", "pushroute-fcm": "aar", "pushroute-calls": "aar"}
 REQUIRED = [
     "name", "description", "url", "licenses/license/name", "licenses/license/url", "developers/developer/name",
     "developers/developer/email", "scm/url", "scm/connection", "scm/developerConnection",
@@ -63,6 +63,8 @@ def check_pom(path, data, artifact, packaging, version):
         check(text("groupId", node) != GROUP or (text("artifactId", node) in MODULES and wanted == version), f"{path}: {name}:{wanted} is not in this release")
     if artifact == "pushroute-fcm":
         check(any(text("artifactId", node) == "pushroute-core" for node in dependencies), f"{path}: does not bring pushroute-core")
+    if artifact == "pushroute-calls":
+        check(any(text("artifactId", node) == "pushroute-fcm" for node in dependencies), f"{path}: does not bring pushroute-fcm")
 
 
 def check_sbom(path, data, artifact, packaging, version, pom):

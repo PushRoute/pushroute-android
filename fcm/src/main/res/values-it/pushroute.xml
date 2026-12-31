@@ -1,4 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pushroute_inapp_close">Chiudi</string>
+    <string name="pushroute_live_channel_name">In diretta</string>
+    <string name="pushroute_live_stop">Interrompi</string>
+    <string name="pushroute_live_stale">Non aggiornato</string>
+    <string name="pushroute_previous">Immagine precedente</string>
+    <string name="pushroute_next">Immagine successiva</string>
+    <string name="pushroute_you">Tu</string>
 </resources>

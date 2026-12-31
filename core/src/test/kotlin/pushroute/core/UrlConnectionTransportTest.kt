@@ -7,6 +7,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 
@@ -70,6 +71,12 @@ class UrlConnectionTransportTest {
         val answer = send("PUT", "/refused", "{}")
         assertEquals(401, answer.status)
         assertEquals("""{"error":"no"}""", answer.body)
+    }
+
+    @Test fun `an answer says what time it is there, also a refusal`() {
+        for (path in listOf("/v1/apps/a/device", "/refused")) {
+            assertTrue(kotlin.math.abs(send("GET", path).date - System.currentTimeMillis()) < 60_000)
+        }
     }
 
     @Test fun `does not follow a redirect, which would carry the secret elsewhere`() {

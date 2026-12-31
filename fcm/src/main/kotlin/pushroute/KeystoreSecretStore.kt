@@ -12,6 +12,8 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import pushroute.core.SecretStore
+import pushroute.core.replaceText
+import pushroute.core.textOrNull
 
 /**
  * The device secret, encrypted with AES-256-GCM under a key that lives in the
@@ -24,7 +26,7 @@ import pushroute.core.SecretStore
  */
 internal class KeystoreSecretStore(private val file: File, private val sealer: Sealer = KeystoreSealer) : SecretStore {
     override fun read(): String? {
-        val text = try { file.readText() } catch (_: IOException) { return null }
+        val text = file.textOrNull() ?: return null
         return when {
             text.startsWith(PLAIN) -> text.removePrefix(PLAIN).takeIf { it.isNotEmpty() }
             text.startsWith(SEALED) -> open(text.removePrefix(SEALED))
@@ -44,15 +46,11 @@ internal class KeystoreSecretStore(private val file: File, private val sealer: S
     override fun write(secret: String) {
         val sealed = sealer.seal(secret)
         if (sealed == null) PushLog.warn("the keystore of this device does not work: the device secret is kept without encryption, in the app's private files")
-        try {
-            file.parentFile?.mkdirs()
-            val new = File(file.path + ".new")
-            new.writeText(sealed?.let { SEALED + it } ?: (PLAIN + secret))
-            new.renameTo(file)
-        } catch (_: IOException) {
-            // A full disk: the secret lasts for this run, and the next one starts a new device.
-        }
+        // With a full disk the secret lasts for this run, and the next one starts a new device.
+        file.replaceText(sealed?.let { SEALED + it } ?: (PLAIN + secret))
     }
+
+    override fun clear() { file.delete() }
 
     private companion object {
         const val SEALED = "k1:"
@@ -72,24 +70,22 @@ internal interface Sealer {
 
 /** AES-256-GCM, under a key that lives in the Android Keystore. */
 internal object KeystoreSealer : Sealer {
-    override fun seal(text: String): String? = try {
+    override fun seal(text: String): String? = orNull {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         encode(cipher.iv) + ":" + encode(cipher.doFinal(text.toByteArray(Charsets.UTF_8)))
-    } catch (_: GeneralSecurityException) {
-        null
-    } catch (_: IOException) {
-        null
-    } catch (_: RuntimeException) {
-        // Broken keystores throw whatever they like.
-        null
     }
 
-    override fun open(sealed: String): String? = try {
+    override fun open(sealed: String): String? = orNull {
         val parts = sealed.split(':')
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, Base64.decode(parts[0], Base64.NO_WRAP)))
         String(cipher.doFinal(Base64.decode(parts[1], Base64.NO_WRAP)), Charsets.UTF_8).takeIf { it.isNotEmpty() }
+    }
+
+    /** Broken keystores throw whatever they like. */
+    private fun orNull(work: () -> String?): String? = try {
+        work()
     } catch (_: GeneralSecurityException) {
         null
     } catch (_: IOException) {

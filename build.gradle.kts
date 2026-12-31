@@ -9,7 +9,7 @@ plugins {
 allprojects {
     // A domain of ours, also registered as a namespace of Maven Central. The Kotlin package is still `pushroute`: apps import that one.
     group = "dev.pushroute"
-    version = "0.5.0"
+    version = "0.6.0"
 }
 
 // What goes to https://maven.pushroute.dev is staged here first.
@@ -117,11 +117,11 @@ subprojects {
     }
 }
 
-// What a release publishes: both modules, signed. It publishes nothing.
+// What a release publishes: every module, signed. It publishes nothing.
 tasks.register<Zip>("mavenBundle") {
     val signed = signingKey != null
     doFirst { check(signed) { "A release is signed: set SIGNING_KEY and SIGNING_PASSWORD" } }
-    dependsOn(":core:publishAllPublicationsToStagingRepository", ":fcm:publishAllPublicationsToStagingRepository")
+    dependsOn(":core:publishAllPublicationsToStagingRepository", ":fcm:publishAllPublicationsToStagingRepository", ":calls:publishAllPublicationsToStagingRepository")
     from(stagingDir)
     // The list of versions is made when it is published; checksums of signatures are of no use.
     exclude("**/maven-metadata.xml*", "**/*.asc.*")

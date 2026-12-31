@@ -18,14 +18,11 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import pushroute.ChangeKind
 import pushroute.LoginProofProvider
@@ -33,6 +30,9 @@ import pushroute.PushLog
 import pushroute.PushState
 import pushroute.RefusedChange
 import pushroute.TagValue
+import pushroute.TestDeviceCode
+import pushroute.TestDeviceCodeException
+import pushroute.TestDeviceCodeException.Reason
 
 /** What only the device can say. */
 @InternalPushApi
@@ -80,6 +80,8 @@ public class PushEngine(
     private val inApp: InAppStore? = null,
     /** A screen of the app is showing. A message starts the app too, with nobody there. */
     private val visible: () -> Boolean = { true },
+    /** Keeps what the last apps have still to be told, with the secrets that takes. Null: they are told only in this run. */
+    farewells: SecretStore? = null,
 ) {
     /**
      * Milliseconds of the clock that keeps counting while the phone sleeps and does not move when its time is changed,
@@ -88,25 +90,34 @@ public class PushEngine(
      */
     @Volatile public var uptime: () -> Pair<Long, String>? = { null }
 
-    private val base = baseUrl.trimEnd('/') + "/v1/apps/" + encode(appId) + "/"
+    private val base = root(baseUrl.trimEnd('/'), appId)
+    /** Only touched inside a [sync], from the start on. */
+    private val farewells = Farewells(farewells, now)
+    /** What was kept here was of another app: nothing of it is of this one. */
+    public val isAnotherApp: Boolean
     private val state: MutableStateFlow<Kept>
     private val kept: Kept get() = state.value
+    /** The [Kept.status] of [state]. */
+    private val statuses: MutableStateFlow<PushState>
     @Volatile private var secret: String
 
-    private val turn = Mutex()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     /** Counts the calls of [mark]; [settled] is the last one whose changes the server has all answered. */
     private val marks = AtomicLong()
     private val settled = MutableStateFlow(0L)
     /** The app itself is refused: nothing more is sent in this run. */
     @Volatile private var halted = false
-    // Only touched inside a turn.
+    // Only touched inside a [sync], and there is one at a time.
     private var written: Kept? = null
     private var refused = false
     private var strikes = 0
+    /** When a call that nothing waits for last said that the server does not know the device. */
+    @Volatile private var forgottenAt = -HOUR
     private var askedProofFor = 0L
     private var attempt = 0
     private var retry: Job? = null
+    @Volatile private var parting: Job? = null
+    @Volatile private var partingWait = 0L
     /** Once in each run, and again when the app gives a new way to get a proof. */
     @Volatile private var retriedLogin = false
 
@@ -123,31 +134,45 @@ public class PushEngine(
 
     init {
         val place = baseUrl.trimEnd('/')
-        val notes = try { Kept.of(stateFile.readText()) } catch (_: IOException) { null }
+        val notes = stateFile.textOrNull()?.let(Kept::of)
         // Notes of another app are not this one's: it starts from nothing, as a new device. Notes of a version
         // from before the app id was kept are taken as this app's.
         val read = notes?.takeIf { it.appId == null || it.appId == appId }
-        val saved = secrets.read().takeIf { read != null }
+        isAnotherApp = notes != null && read == null
+        val last = secrets.read()
+        val saved = last.takeIf { read != null }
+        if (notes != null && isAnotherApp) {
+            // Before its secret is written over. One its server never heard of has nothing there.
+            if (last != null && notes.appId != null && notes.baseUrl != null && notes.appKey != null && (notes.report != null || notes.asked)) {
+                this.farewells.add(root(notes.baseUrl, notes.appId), notes.appKey, notes.deviceId, last)
+            }
+            inApp?.forget()
+        }
         if (read != null && saved != null) {
             // Whether the registration is up to date is not known until the first look. At another address, as a
             // build moved to another environment, that server has not heard of the device: it gets all again.
             val moved = read.baseUrl != null && read.baseUrl != place && read.report != null
-            state = MutableStateFlow((if (moved) everything(read) else read.copy(due = !read.blank)).copy(appId = appId, baseUrl = place))
+            state = MutableStateFlow((if (moved) everything(read) else read.copy(due = !read.blank)).copy(appId = appId, baseUrl = place, appKey = appKey))
             secret = saved
         } else {
             // The first run, the secret can no longer be read, or another app: a new device, with what was chosen here.
             secret = Kept.newSecret()
             secrets.write(secret)
-            state = MutableStateFlow(everything(read ?: Kept()).copy(deviceId = Kept.newDeviceId(), appId = appId, baseUrl = place))
+            state = MutableStateFlow(everything(read ?: Kept()).copy(deviceId = Kept.newDeviceId(), appId = appId, baseUrl = place, appKey = appKey))
         }
+        statuses = MutableStateFlow(kept.status)
         noticePerson()
         // One at a time: a change made meanwhile goes right after.
-        scope.launch { for (signal in wake) turn.withLock { sync() } }
+        scope.launch { for (signal in wake) sync() }
     }
+
+    private fun root(place: String, app: String): String = place + "/v1/apps/" + encode(app) + "/"
 
     // What the app reads
 
     public val deviceId: String get() = kept.deviceId
+    /** Which installation this is, and which of its registrations: with another one the server knows nothing of what a part of the SDK told it before. */
+    public val installation: String get() = kept.let { "${it.deviceId}#${it.registration}" }
     public val tags: Map<String, TagValue> get() = kept.wanted.tags
     public val groups: Set<String> get() = kept.wanted.groups
     public val userId: String? get() = kept.wanted.user
@@ -155,7 +180,7 @@ public class PushEngine(
     /** As the app set it. Null: the language of the device. */
     public val language: String? get() = kept.language
 
-    public val status: Flow<PushState> get() = state.map { it.status }.distinctUntilChanged()
+    public val status: Flow<PushState> get() = statuses
     public val statusNow: PushState get() = kept.status
 
     /** Everything asked for up to now, for [confirmed]. It also looks at the token and the permission again. */
@@ -294,25 +319,25 @@ public class PushEngine(
             PushLog.warn("language ignored: it has at most $MAX_LANGUAGE characters")
             return
         }
-        state.update { if (it.language == new) it else it.copy(language = new, due = !it.blank) }
+        edit { if (it.language == new) it else it.copy(language = new, due = !it.blank) }
         inApp?.judgedAgain()
         wake.trySend(Unit)
     }
 
     public fun optIn() {
-        state.update { if (it.optedIn && !it.blank) it else it.copy(optedIn = true, blank = false, due = true) }
+        edit { if (it.optedIn && !it.blank) it else it.copy(optedIn = true, blank = false, due = true) }
         wake.trySend(Unit)
     }
 
     /** The person wants something of this again: what ends the silence after an erase, and changes nothing else. */
     public fun startAgain() {
-        state.update { if (it.blank) it.copy(blank = false, due = true) else it }
+        edit { if (it.blank) it.copy(blank = false, due = true) else it }
         wake.trySend(Unit)
     }
 
     /** The server keeps the device and stops sending to it. */
     public fun optOut() {
-        state.update { if (it.optedIn) it.copy(optedIn = false, due = !it.blank) else it }
+        edit { if (it.optedIn) it.copy(optedIn = false, due = !it.blank) else it }
         wake.trySend(Unit)
     }
 
@@ -323,10 +348,11 @@ public class PushEngine(
      */
     public fun erase() {
         inApp?.forget()
-        state.update { old ->
+        edit { old ->
             Kept(
                 deviceId = old.deviceId, queue = listOf(Op.Erase(old.nextSeq)), nextSeq = old.nextSeq + 1,
                 report = old.report, reportedAt = old.reportedAt, blank = true, asked = old.asked,
+                appId = old.appId, baseUrl = old.baseUrl, appKey = old.appKey,
             )
         }
         wake.trySend(Unit)
@@ -336,7 +362,7 @@ public class PushEngine(
     public fun opened(messageId: String, button: String? = null) {
         if (!messageIds.matches(messageId)) return
         val pressed = button?.takeIf(messageIds::matches)
-        state.update { old -> if (old.blank) old else old.copy(lastOpened = messageId, lastOpenedAt = now()).counting { Op.Opened(it, messageId, pressed, happened()) } }
+        edit { old -> if (old.blank) old else old.copy(lastOpened = messageId, lastOpenedAt = now()).counting { Op.Opened(it, messageId, pressed, happened()) } }
         wake.trySend(Unit)
     }
 
@@ -357,8 +383,8 @@ public class PushEngine(
         }
         if (id != null && !named("id of an outcome", id)) return
         val known = id ?: Kept.newOutcomeId()
-        state.update { old ->
-            if (old.blank) return@update old
+        edit { old ->
+            if (old.blank) return@edit old
             val from = old.lastOpened.takeIf { now() - old.lastOpenedAt in 0 until DAY }
             old.counting { Op.Outcome(it, name, value, from, known, happened()) }
         }
@@ -367,7 +393,7 @@ public class PushEngine(
 
     /** Something happened with a message inside the app. Kept until the server hears it. */
     public fun inApp(report: InAppReport) {
-        state.update { old -> if (old.blank) old else old.counting { Op.InApp(it, report) } }
+        edit { old -> if (old.blank) old else old.counting { Op.InApp(it, report, happened()) } }
         wake.trySend(Unit)
     }
 
@@ -384,7 +410,7 @@ public class PushEngine(
      */
     public suspend fun received(messageId: String) {
         if (!messageIds.matches(messageId)) return
-        state.update { old ->
+        edit { old ->
             if (old.blank || old.queue.any { it is Op.Received && it.message == messageId }) old
             else old.counting { Op.Received(it, messageId, now()) }
         }
@@ -398,9 +424,16 @@ public class PushEngine(
 
     // Changes, before they are sent
 
+    /** The one place that changes [state]. A function of its own, as the loop inside `update` would go in each of its thirty places. */
+    private fun edit(make: (Kept) -> Kept) {
+        state.update(make)
+        // Read again inside: of two that change at once, the last has the newest.
+        statuses.update { kept.status }
+    }
+
     /** [subjects]: what it is about, as [Op.subjects]. A refusal of before counts no more. */
     private fun change(subjects: Collection<String>, make: (Kept) -> Kept) {
-        state.update { before ->
+        edit { before ->
             val old = if (subjects.none { it in before.refused }) before else before.copy(refused = before.refused - subjects.toSet())
             // Choosing something is what ends the silence after an erase.
             make(old).let { if (it === old) old else it.copy(blank = false, due = it.due || old.blank) }
@@ -443,9 +476,9 @@ public class PushEngine(
     }
 
     private fun Kept.counting(op: (Long) -> Op): Kept {
-        if (queue.count { it.isCount } < MAX_COUNTS) return plus(op)
+        if (queue.count { it is Op.Count } < MAX_COUNTS) return plus(op)
         PushLog.warn("too many openings and outcomes wait for a connection: the oldest is dropped")
-        val oldest = queue.first { it.isCount }
+        val oldest = queue.first { it is Op.Count }
         return copy(queue = queue - oldest).plus(op)
     }
 
@@ -477,12 +510,12 @@ public class PushEngine(
         if (wanted.tags.isNotEmpty()) queue += Op.Tags(seq++, wanted.tags, emptySet())
         for (group in wanted.groups) queue += Op.Join(seq++, group)
         if (wanted.user != null) {
-            val proof = old.queue.filterIsInstance<Op.Login>().lastOrNull { it.user == wanted.user }?.proof ?: old.proof
+            val proof = old.queue.filterIsInstance<Op.Login>().lastOrNull { it.user == wanted.user }?.proof?.ifEmpty { null } ?: old.proof
             // With no proof at hand, the app is asked for one when its turn comes.
             queue += Op.Login(seq++, wanted.user, proof.orEmpty())
         }
-        queue += old.queue.filter { it.isCount }
-        return old.copy(confirmed = Profile(), queue = queue, nextSeq = seq, report = null, reportedAt = 0, asked = false, due = !old.blank)
+        queue += old.queue.filter { it is Op.Count }
+        return old.copy(confirmed = Profile(), queue = queue, nextSeq = seq, report = null, reportedAt = 0, asked = false, due = !old.blank, registration = old.registration + 1)
     }
 
     // Keeping the server up to date
@@ -513,12 +546,29 @@ public class PushEngine(
         persist()
         retry?.cancel()
         when (outcome) {
-            Outcome.DONE -> { attempt = 0; strikes = 0; settled.value = mark }
+            Outcome.DONE -> {
+                attempt = 0
+                strikes = 0
+                settled.value = mark
+            }
             Outcome.LATER, Outcome.SLOW_DOWN -> tryLater()
             // The next change, or the next time the app opens.
             Outcome.GIVE_UP -> strikes = 0
             Outcome.HALT -> { halted = true; settled.value = Long.MAX_VALUE }
         }
+        // After the rest, and apart: that server may be gone, and nobody waits for it.
+        if (farewells.left.isNotEmpty() && parting?.isActive != true) {
+            partingWait = 30_000
+            parting = after(0) { part() }
+        }
+    }
+
+    /** With waits of its own, from half a minute to six hours. */
+    private fun part() {
+        for (one in farewells.left) if (scope.isActive) farewells.say(transport, one)
+        if (farewells.left.isEmpty() || retryDelays.isEmpty()) return
+        parting = after((partingWait * (1 + jitter() / 2)).toLong()) { part() }
+        partingWait = minOf(partingWait * 2, 6 * 3_600_000L)
     }
 
     private suspend fun flush() {
@@ -555,7 +605,7 @@ public class PushEngine(
         if (kept.blank) return
         noticePerson()
         val turn = store.turnToAsk() ?: return
-        val answer = try { call("GET", "in-app", null) } catch (_: IOException) { return }
+        val answer = try { call(Call("GET", "in-app")) } catch (_: IOException) { return }
         when {
             answer.status == 200 -> InAppAnswer.of(answer.body)?.let { store.take(it, turn) }
             slowsDown(answer) -> later(answer)
@@ -569,32 +619,61 @@ public class PushEngine(
      * the device: before, it throws [TestDeviceCodeException.Reason.NOT_REGISTERED] and sends nothing. The caller decides
      * whether this build may ask at all.
      */
-    public suspend fun testDeviceCode(): pushroute.TestDeviceCode {
-        fun no(reason: pushroute.TestDeviceCodeException.Reason, retryAfter: Long? = null, status: Int? = null, code: String? = null) =
-            pushroute.TestDeviceCodeException(reason, retryAfter, status, code)
+    public suspend fun testDeviceCode(): TestDeviceCode {
         val now = kept
-        if (halted || now.blank || now.report == null) throw no(pushroute.TestDeviceCodeException.Reason.NOT_REGISTERED)
-        now.hold().takeIf { it > 0 }?.let { throw no(pushroute.TestDeviceCodeException.Reason.TOO_MANY_REQUESTS, it) }
+        if (halted || now.blank || now.report == null) throw TestDeviceCodeException(Reason.NOT_REGISTERED)
+        now.hold().takeIf { it > 0 }?.let { throw TestDeviceCodeException(Reason.TOO_MANY_REQUESTS, it) }
         PushLog.debug("POST device/test-code")
-        val answer = try { call("POST", "device/test-code", null) } catch (_: IOException) {
-            throw no(pushroute.TestDeviceCodeException.Reason.OFFLINE)
+        val answer = try { call(Call("POST", "device/test-code")) } catch (_: IOException) {
+            throw TestDeviceCodeException(Reason.OFFLINE)
         }
         if (answer.status in 200..299) {
-            val body = Json.parseObject(answer.body)
-            val code = body?.get("code") as? String
-            val expiresAt = (body?.get("expiresAt") as? Number)?.toLong()
-            if (code != null && expiresAt != null && code.length <= 32 && code.all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' }) {
-                return pushroute.TestDeviceCode(code, expiresAt)
-            }
-            throw no(pushroute.TestDeviceCodeException.Reason.REFUSED, status = answer.status)
+            val body = Json.parseObject(answer.body).orEmpty()
+            val code = body.matching("code", testCodes)
+            val expiresAt = (body["expiresAt"] as? Number)?.toLong()
+            if (code == null || expiresAt == null) throw TestDeviceCodeException(Reason.REFUSED, status = answer.status)
+            return TestDeviceCode(code, expiresAt)
         }
         if (slowsDown(answer)) {
             holdOff(answer)
-            throw no(pushroute.TestDeviceCodeException.Reason.TOO_MANY_REQUESTS, seconds(answer.retryAfter))
+            throw TestDeviceCodeException(Reason.TOO_MANY_REQUESTS, seconds(answer.retryAfter))
         }
         val code = code(answer)
-        if (code == "unknown_device") throw no(pushroute.TestDeviceCodeException.Reason.NOT_REGISTERED)
-        throw no(pushroute.TestDeviceCodeException.Reason.REFUSED, status = answer.status, code = code)
+        if (code == "unknown_device") throw TestDeviceCodeException(Reason.NOT_REGISTERED)
+        throw TestDeviceCodeException(Reason.REFUSED, status = answer.status, code = code)
+    }
+
+    /**
+     * One call about a live activity, which nothing else waits for. Null: it could not be made now, and may be later.
+     * What was asked for before has to be at the server first: see [mark] and [confirmed].
+     */
+    public suspend fun live(method: String, path: String, body: String?): HttpAnswer? {
+        val now = kept
+        if (halted || now.blank || now.report == null || now.hold() > 0) return null
+        PushLog.debug("$method $path")
+        val answer = try { call(Call(method, path, body?.let(Json::parseObject))) } catch (_: IOException) { return null }
+        if (slowsDown(answer)) holdOff(answer)
+        if (code(answer) == "unknown_device") forgotten(now)
+        return answer.takeUnless { slowsDown(it) || it.status >= 500 || code(it) == "unknown_device" }
+    }
+
+    /**
+     * The server said it to a call that nothing waits for, made as [then]: it hears of the device again now. Once in an hour: each part
+     * tells again what it told before, and with a server that never knows the device that would go on without end.
+     */
+    private fun forgotten(then: Kept) {
+        // Another call was told the same, and the device is on its way already.
+        if (kept.registration != then.registration || kept.deviceId != then.deviceId) return
+        if (now() - forgottenAt in 0 until HOUR) return
+        forgottenAt = now()
+        introduceAgain()
+        wake.trySend(Unit)
+    }
+
+    private fun introduceAgain() {
+        PushLog.info("the server does not know this device: introducing it again")
+        // Not over an erase asked for meanwhile, which comes next and leaves another identity.
+        edit { old -> if (old.queue.any { it is Op.Erase }) old else everything(old) }
     }
 
     private fun tryLater() {
@@ -609,10 +688,13 @@ public class PushEngine(
     private fun comeBackIn(millis: Long) {
         if (retryDelays.isEmpty()) return
         retry?.cancel()
-        retry = scope.launch {
-            delay(millis)
-            wake.trySend(Unit)
-        }
+        retry = after(millis) { wake.trySend(Unit) }
+    }
+
+    /** [work] may block. */
+    private fun after(millis: Long, work: () -> Unit): Job = scope.launch(io) {
+        delay(millis)
+        work()
     }
 
     // A server that asks for less
@@ -629,7 +711,7 @@ public class PushEngine(
     private fun holdOff(answer: HttpAnswer) {
         val asked = maxOf(seconds(answer.retryAfter) ?: 60, 1)
         val wait = Math.ceil(asked * (1 + jitter() / 2)).toLong().coerceIn(1, DAY)
-        state.update { it.copy(waitUntil = now() + wait) }
+        edit { it.copy(waitUntil = now() + wait) }
         PushLog.info("the server asked to slow down (status ${answer.status}): nothing is sent for $wait seconds")
     }
 
@@ -646,7 +728,7 @@ public class PushEngine(
     private fun tryLoginAgain() {
         if (retriedLogin || proofProvider == null || kept.waitingUser == null) return
         retriedLogin = true
-        state.update { old ->
+        edit { old ->
             val user = old.waitingUser
             if (user == null || old.queue.any { Op.USER in it.subjects }) old.copy(waitingUser = null)
             else old.copy(waitingUser = null, refused = old.refused - Op.USER).plus { Op.Login(it, user, "") }
@@ -671,31 +753,26 @@ public class PushEngine(
         // Asked after the token, which takes a moment: a start begins before its first screen shows.
         val open = visible()
         if (comparable == last && (now() - device.reportedAt in 0 until DAY || !open)) {
-            state.update { it.copy(due = it.saysOtherThan(device)) }
+            edit { it.copy(due = it.saysOtherThan(device)) }
             return
         }
-        if (comparable != last) state.update { it.copy(due = !it.blank) }
+        if (comparable != last) edit { it.copy(due = !it.blank) }
 
-        val body = linkedMapOf<String, Any?>("platform" to "android")
-        if (report.token != null) body["token"] = report.token
-        body["language"] = report.language
-        body["appVersion"] = report.appVersion
-        body["allowed"] = report.allowed
         var said = comparable
         val opening = mapOf("X-App-Open" to if (open) "1" else "0")
         val isFirst = device.report == null && !device.asked
         if (isFirst) {
             // Before it leaves: its answer may be lost, or the app closed, and an erase has to reach the server all the same.
-            state.update { it.copy(asked = true) }
+            edit { it.copy(asked = true) }
             persist()
         }
         val answer = try {
-            val first = call("PUT", "device", Json.write(if (report.timezone == null) body else body + ("timezone" to report.timezone)), opening)
+            val first = introduce(report, opening)
             // A server from before the time zones refuses the field, and one that has them may not
             // know this one. Neither is worth a device that does not register.
             if (report.timezone != null && first.status == 400 && code(first).let { it == null || it == "invalid" }) {
                 said = comparable.copy(timezone = null)
-                call("PUT", "device", Json.write(body), opening)
+                introduce(report.copy(timezone = null), opening)
             } else {
                 first
             }
@@ -703,7 +780,7 @@ public class PushEngine(
             halt("the server cannot be called: check the base URL and the app key", 0, null)
         } catch (error: IOException) {
             // Without a connection it did not leave.
-            if (isFirst && (error is ConnectException || error is UnknownHostException || error is NoRouteToHostException)) state.update { it.copy(asked = false) }
+            if (isFirst && (error is ConnectException || error is UnknownHostException || error is NoRouteToHostException)) edit { it.copy(asked = false) }
             throw error
         }
         when (kind(answer)) {
@@ -712,11 +789,11 @@ public class PushEngine(
                 // An erase asked for meanwhile wins: the identity it erases is the one that just registered.
                 val zoneRefused = said.timezone != comparable.timezone
                 if (zoneRefused) PushLog.info("the server does not take the time zone: not sent for a day")
-                state.update {
-                    it.copy(
-                        confirmed = profile ?: it.confirmed, report = said, reportedAt = if (open) now() else it.reportedAt, due = it.saysOtherThan(device),
-                        timezoneRefusedAt = if (zoneRefused) now() else it.timezoneRefusedAt, waitUntil = 0,
-                    )
+                edit { old ->
+                    val confirmed = profile ?: old.confirmed
+                    val reportedAt = if (open) now() else old.reportedAt
+                    val timezoneRefusedAt = if (zoneRefused) now() else old.timezoneRefusedAt
+                    old.copy(confirmed = confirmed, report = said, reportedAt = reportedAt, due = old.saysOtherThan(device), timezoneRefusedAt = timezoneRefusedAt, waitUntil = 0)
                 }
                 refused = false
                 noticePerson()
@@ -734,6 +811,17 @@ public class PushEngine(
         }
     }
 
+    private suspend fun introduce(report: Report, opening: Map<String, String>): HttpAnswer = call(
+        Call(
+            "PUT", "device",
+            fieldsOf(
+                "platform" to "android", "token" to report.token, "language" to report.language, "appVersion" to report.appVersion,
+                "allowed" to report.allowed, "timezone" to report.timezone,
+            ),
+            opening,
+        ),
+    )
+
     private fun later(answer: HttpAnswer): Nothing {
         if (!slowsDown(answer)) throw Stop(Outcome.LATER)
         holdOff(answer)
@@ -743,76 +831,72 @@ public class PushEngine(
     /** The language or the switch changed since [then]: there is more to say than what was just said. */
     private fun Kept.saysOtherThan(then: Kept): Boolean = !blank && (language != then.language || optedIn != then.optedIn)
 
-    private suspend fun send(op: Op) {
+    private class Call(val method: String, val path: String, val body: Map<String, Any?>? = null, val headers: Map<String, String> = emptyMap())
+
+    /** How the server is told of [op]. */
+    private fun callFor(op: Op): Call = when (op) {
+        is Op.Tags -> Call("PATCH", "device/tags", fieldsOf("set" to Op.raw(op.set).ifEmpty { null }, "remove" to op.remove.ifEmpty { null }))
+        is Op.Join -> Call("PUT", "device/groups/" + encode(op.group))
+        is Op.Leave -> Call("DELETE", "device/groups/" + encode(op.group))
+        is Op.Login -> Call("PUT", "device/user", mapOf("user" to op.user, "proof" to op.proof))
+        is Op.Logout -> Call("DELETE", "device/user")
+        is Op.Opened -> Call("POST", "messages/${op.message}/opened", op.button?.let { mapOf("button" to it) }, ago(op.happened))
+        is Op.Received -> Call("POST", "messages/${op.message}/received")
+        is Op.Outcome -> Call(
+            "POST", "device/outcomes", fieldsOf("name" to op.outcome, "value" to op.value, "message" to op.message, "id" to op.id),
+            ago(op.happened),
+        )
+        is Op.InApp -> Call(
+            "POST", "in-app/" + encode(op.report.campaign) + "/events",
+            fieldsOf("event" to op.report.event, "ticket" to op.report.ticket, "button" to op.report.button), ago(op.happened),
+        )
+        is Op.Erase -> Call("DELETE", "device")
+    }
+
+    private suspend fun send(next: Op) {
+        // One that waits without a proof, after a start, takes the one that the app gave since.
+        val op = if (next is Op.Login && next.proof.isEmpty() && kept.wanted.user == next.user) Op.Login(next.seq, next.user, kept.proof.orEmpty()) else next
+        // Too late to say anything about the message.
+        if (op is Op.Received && now() - op.at !in 0 until MAX_RECEIPT_AGE) return edit { it.without(op).copy(sending = 0) }
         try {
-            val answer = when (op) {
-                is Op.Tags -> {
-                    val body = linkedMapOf<String, Any?>()
-                    if (op.set.isNotEmpty()) body["set"] = op.set.mapValues { it.value.raw }
-                    if (op.remove.isNotEmpty()) body["remove"] = op.remove.toList()
-                    call("PATCH", "device/tags", Json.write(body))
-                }
-                is Op.Join -> call("PUT", "device/groups/" + encode(op.group), null)
-                is Op.Leave -> call("DELETE", "device/groups/" + encode(op.group), null)
-                is Op.Login -> {
-                    if (op.proof.isEmpty()) return proofRefused(op, null)
-                    call("PUT", "device/user", Json.write(linkedMapOf("user" to op.user, "proof" to op.proof)))
-                }
-                is Op.Logout -> call("DELETE", "device/user", null)
-                is Op.Opened -> call("POST", "messages/${op.message}/opened", op.button?.let { Json.write(mapOf("button" to it)) }, ago(op.happened))
-                is Op.Received -> {
-                    // Too late to say anything about the message.
-                    if (now() - op.at !in 0 until MAX_RECEIPT_AGE) {
-                        state.update { old -> old.copy(queue = old.queue.filterNot { it.seq == op.seq }) }
-                        return
-                    }
-                    call("POST", "messages/${op.message}/received", null)
-                }
-                is Op.Outcome -> {
-                    val body = linkedMapOf<String, Any?>("name" to op.name)
-                    if (op.value != null) body["value"] = op.value
-                    if (op.message != null) body["message"] = op.message
-                    body["id"] = op.id
-                    call("POST", "device/outcomes", Json.write(body), ago(op.happened))
-                }
-                is Op.InApp -> {
-                    val body = linkedMapOf<String, Any?>("event" to op.report.event, "ticket" to op.report.ticket)
-                    if (op.report.button != null) body["button"] = op.report.button
-                    call("POST", "in-app/" + encode(op.report.campaign) + "/events", Json.write(body))
-                }
-                is Op.Erase -> return
-            }
-            when (kind(answer)) {
+            // Null: a login with no proof, which the server need not refuse.
+            val answer = if (op is Op.Login && op.proof.isEmpty()) null else call(callFor(op))
+            val said = answer?.let(::kind) ?: Kind.BAD_PROOF
+            // With no code, the same call just registered with this secret, so it is the proof that is refused.
+            if (op is Op.Login && (said == Kind.BAD_PROOF || said == Kind.UNAUTHORIZED && answer?.let(::code) == null)) return proofRefused(op, answer)
+            if (answer == null) return
+            when (said) {
                 Kind.OK -> {
                     // Every change answers the device as the server now has it; a count answers nothing.
-                    val profile = if (op.isCount) null else Profile.of(answer.body)
-                    if (!op.isCount) {
+                    val profile = if (op is Op.Count) null else Profile.of(answer.body)
+                    if (op !is Op.Count) {
                         noticePerson()
                         hearInApp(answer)
                         // The server may judge otherwise who this device is for.
                         inApp?.judgedAgain()
                     }
-                    state.update { old ->
-                        // Gone meanwhile: somebody erased their data, and this answer is about what was erased.
-                        if (old.queue.none { it.seq == op.seq }) old
-                        else old.copy(confirmed = profile ?: old.confirmed.after(op), queue = old.queue.filterNot { it.seq == op.seq })
-                    }
+                    // If it is gone meanwhile, somebody erased their data, and this answer is about what was erased.
+                    edit { old -> if (op in old) old.without(op).copy(confirmed = profile ?: old.confirmed.after(op)) else old }
                 }
                 Kind.LOST -> lost()
-                // The same call just registered with this secret, so it is the proof that is refused.
-                Kind.UNAUTHORIZED -> if (op is Op.Login && code(answer) == null) proofRefused(op, answer) else unauthorized(answer)
-                Kind.BAD_PROOF -> if (op is Op.Login) proofRefused(op, answer) else drop(op, answer)
+                Kind.UNAUTHORIZED -> unauthorized(answer)
                 Kind.NOT_THIS_APP -> wrongApp(answer)
-                Kind.INVALID -> drop(op, answer)
+                Kind.INVALID, Kind.BAD_PROOF -> drop(op, answer)
                 Kind.LATER -> later(answer)
             }
         } catch (_: CannotSendException) {
             // First in the queue for ever, it would keep everything behind it here.
             drop(op, null)
         } finally {
-            state.update { it.copy(sending = 0) }
+            edit { it.copy(sending = 0) }
         }
     }
+
+    private operator fun Kept.contains(op: Op): Boolean = queue.any { it.seq == op.seq }
+
+    private fun Kept.without(op: Op): Kept = copy(queue = queue.filterNot { it.seq == op.seq })
+
+    private fun Kept.replacing(op: Op, other: Op): Kept = copy(queue = queue.map { if (it.seq == op.seq) other else it })
 
     /** Every answer about the device says whether the app has any message to show inside it. */
     private fun hearInApp(answer: HttpAnswer) {
@@ -822,12 +906,12 @@ public class PushEngine(
 
     /** The server will never take it. [answer] is null when the request could not even be made. */
     private fun drop(op: Op, answer: HttpAnswer?) {
-        state.update { old ->
+        edit { old ->
             // Not if it was erased meanwhile.
-            if (old.queue.none { it.seq == op.seq }) old else old.copy(queue = old.queue.filterNot { it.seq == op.seq }, refused = old.refused + op.subjects)
+            if (op in old) old.without(op).copy(refused = old.refused + op.subjects) else old
         }
         when (op) {
-            is Op.Outcome -> PushLog.warn("the outcome ${op.name} is dropped: ${why(answer)}")
+            is Op.Outcome -> PushLog.warn("the outcome ${op.outcome} is dropped: ${why(answer)}")
             is Op.Received -> PushLog.warn("the arrival of ${op.message} is dropped: ${why(answer)}")
             is Op.InApp -> PushLog.warn("what happened with a message inside the app is dropped: ${why(answer)}")
             else -> report(op.kind, op.names, answer)
@@ -848,7 +932,7 @@ public class PushEngine(
             askedProofFor = op.seq
             // Not again in this run, unless the app gives another way.
             retriedLogin = true
-            val fresh = withContext(io) {
+            val fresh = away {
                 try {
                     provider.proof(op.user)
                 } catch (error: CancellationException) {
@@ -858,25 +942,21 @@ public class PushEngine(
                     null
                 }
             }
-            if (!fresh.isNullOrEmpty()) {
-                state.update { old ->
-                    old.copy(proof = if (old.proof == op.proof || old.proof == null) fresh else old.proof, queue = old.queue.map { if (it.seq == op.seq) op.copy(proof = fresh) else it })
-                }
-                return
+            if (!fresh.isNullOrEmpty()) return edit { old ->
+                val proof = if (old.proof == op.proof || old.proof == null) fresh else old.proof
+                old.replacing(op, Op.Login(op.seq, op.user, fresh)).copy(proof = proof)
             }
         }
         PushLog.warn("no good login proof: the device stays logged out until the next login")
-        state.update { old ->
-            if (old.queue.none { it.seq == op.seq }) return@update old
+        edit { old ->
+            if (op !in old) return@edit old
             // Somebody else is still logged in there, and it is not who uses the app now.
             val out = old.confirmed.user != null && old.confirmed.user != op.user
             // Somebody logged in or out while this one was on its way: that is the last word.
             val isLast = old.queue.none { it.seq > op.seq && Op.USER in it.subjects }
-            old.copy(
-                proof = if (old.proof == op.proof) null else old.proof, refused = if (isLast) old.refused + op.subjects else old.refused,
-                waitingUser = if (isLast) op.user else old.waitingUser,
-                queue = if (out) old.queue.map { if (it.seq == op.seq) Op.Logout(op.seq) else it } else old.queue.filterNot { it.seq == op.seq },
-            )
+            val next = if (out) old.replacing(op, Op.Logout(op.seq)) else old.without(op)
+            val told = if (isLast) next.copy(refused = old.refused + op.subjects, waitingUser = op.user) else next
+            if (old.proof == op.proof) told.copy(proof = null) else told
         }
         report(op.kind, op.names, answer)
     }
@@ -886,9 +966,7 @@ public class PushEngine(
         strikes++
         // A server that forgets the device as soon as it registers: not a loop worth running.
         if (strikes > MAX_STRIKES) throw Stop(Outcome.GIVE_UP)
-        PushLog.info("the server does not know this device: introducing it again")
-        // Not over an erase asked for meanwhile, which comes next and leaves another identity.
-        state.update { old -> if (old.queue.any { it is Op.Erase }) old else everything(old) }
+        introduceAgain()
     }
 
     /**
@@ -918,13 +996,13 @@ public class PushEngine(
         secret = Kept.newSecret()
         secrets.write(secret)
         val id = Kept.newDeviceId()
-        state.update { with(it).copy(deviceId = id) }
+        edit { with(it).copy(deviceId = id) }
     }
 
     private suspend fun erase(op: Op.Erase) {
         // A device the server never took has nothing there to erase.
         if (kept.report != null || kept.asked) {
-            val answer = call("DELETE", "device", null)
+            val answer = call(callFor(op))
             when (kind(answer)) {
                 // Erased, or never known.
                 Kind.OK, Kind.LOST -> {}
@@ -935,7 +1013,7 @@ public class PushEngine(
                 Kind.UNAUTHORIZED, Kind.BAD_PROOF, Kind.INVALID -> report(op.kind, op.names, answer)
             }
         }
-        newIdentity { old -> old.copy(confirmed = Profile(), queue = old.queue.filterNot { it.seq == op.seq }, report = null, reportedAt = 0, asked = false) }
+        newIdentity { old -> old.without(op).copy(confirmed = Profile(), report = null, reportedAt = 0, asked = false) }
     }
 
     private enum class Kind { OK, UNAUTHORIZED, BAD_PROOF, NOT_THIS_APP, LOST, INVALID, LATER }
@@ -956,49 +1034,50 @@ public class PushEngine(
             "not_found" -> Kind.INVALID
             else -> Kind.LOST
         }
-        // What the server answers to a change it will never take.
-        400, 409, 413, 422 -> Kind.INVALID
+        in FINAL -> Kind.INVALID
         // Anything else is some machine in between, or the server having a bad time: nothing is dropped for it.
         else -> Kind.LATER
     }
 
-    private suspend fun call(method: String, path: String, body: String?, extra: Map<String, String> = emptyMap()): HttpAnswer {
-        val headers = extra + linkedMapOf("X-App-Key" to appKey, "X-Device-Id" to kept.deviceId, "X-Device-Secret" to secret, "Accept" to "application/json")
-        val answer = withContext(io) { transport.send(HttpRequest(method, base + path, headers, body)) }
+    private suspend fun call(call: Call): HttpAnswer {
+        val headers = call.headers + identity(appKey, kept.deviceId, secret)
+        val request = HttpRequest(call.method, base + call.path, headers, call.body?.let(Json::write))
+        val answer = away { transport.send(request) }
         // The platform answers nothing or JSON. A page, as a proxy's or a sign-in page, is not its answer: the same as
         // no connection, so that nothing is taken as done.
         if (answer.status in 200..299 && !isPlatformBody(answer.body)) throw IOException("an answer that is not the platform's")
         return answer
     }
 
-    private fun isPlatformBody(body: String): Boolean = body.isBlank() || try {
-        Json.parse(body)
-        true
-    } catch (_: Json.Malformed) {
-        false
-    }
-
     // The file
 
-    /** Whole or not at all, if the app is closed in the middle. */
+    /** What blocks: the disk, the network and the code of the app. The one lambda that suspends, as each brings a class of its own. */
+    private suspend fun <T> away(work: () -> T): T = withContext(io) { work() }
+
     private suspend fun persist() {
         noticePerson()
-        inApp?.let { withContext(io) { it.save() } }
         val current = kept.lasting
-        if (current == written) return
-        withContext(io) {
-            val new = File(stateFile.path + ".new")
-            try {
-                stateFile.parentFile?.mkdirs()
-                new.writeText(current.toJson())
-                if (new.renameTo(stateFile)) written = current
-            } catch (_: IOException) {
-                // A full disk: it stays in memory.
-            }
+        away {
+            inApp?.save()
+            if (current != written && stateFile.replaceText(current.toJson())) written = current
         }
     }
 
     internal companion object {
+        /** What the server answers to a change it will never take. */
+        val FINAL = listOf(400, 401, 404, 409, 413, 422)
+
+        fun identity(appKey: String, deviceId: String, secret: String): Map<String, String> =
+            mapOf("X-App-Key" to appKey, "X-Device-Id" to deviceId, "X-Device-Secret" to secret, "Accept" to "application/json")
+
+        fun isPlatformBody(body: String): Boolean = body.isBlank() || try {
+            Json.parse(body)
+            true
+        } catch (_: Json.Malformed) {
+            false
+        }
+
+        private const val HOUR = 3_600L
         const val DAY = 86_400L
         const val MAX_NAME = 64
         const val MAX_USER = 128
@@ -1011,6 +1090,7 @@ public class PushEngine(
         const val MAX_TOKEN = 512
         const val MAX_REMOVED = 500
         const val MAX_VALUE = 1e9
+        private val testCodes = Regex("[A-Za-z0-9]{0,32}")
         val messageIds = Regex("[A-Za-z0-9_-]{1,64}")
 
         /**

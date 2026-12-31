@@ -9,8 +9,6 @@ import android.os.Looper
 import android.os.SystemClock
 import java.lang.ref.WeakReference
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 import pushroute.core.InAppCampaign
 import pushroute.core.InAppCenter
 import pushroute.core.InAppReport
@@ -67,8 +65,11 @@ internal object InAppScreen : InAppStage {
             runtime = from
             // What it is given is the store as it is now, after every change of person so far.
             personSeen = store.personChanges
+            val isAnotherApp = this.store != null
             this.store = store
             center.store = store
+            // What is on the screen is of the app before.
+            if (isAnotherApp) center.anotherPerson()
         }
     }
 
@@ -141,7 +142,7 @@ internal object InAppScreen : InAppStage {
         val current = runtime
         val address = campaign.image
         if (current == null || address == null) return ready()
-        current.scope.launch(Dispatchers.IO) {
+        current.scope.away {
             val found = MediaLoader.inApp(current.app, address)
             main.post {
                 prepared = campaign to found
@@ -166,7 +167,7 @@ internal object InAppScreen : InAppStage {
 
     private fun save() {
         val store = store ?: return
-        runtime?.scope?.launch(Dispatchers.IO) { store.save() }
+        runtime?.scope?.away { store.save() }
     }
 
     override fun dismiss() { dialog?.end(null) }
@@ -197,13 +198,5 @@ internal object InAppScreen : InAppStage {
         var allowed = true
         display?.let { guarded { allowed = it.shouldShow(message) } }
         return allowed
-    }
-
-    private inline fun guarded(listener: () -> Unit) {
-        try {
-            listener()
-        } catch (error: RuntimeException) {
-            PushLog.error("a listener of the app threw ${error.javaClass.simpleName}")
-        }
     }
 }

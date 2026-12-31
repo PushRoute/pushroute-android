@@ -8,8 +8,6 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import android.view.View
-import androidx.core.app.NotificationChannelCompat
-import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import kotlinx.coroutines.CoroutineScope
@@ -18,10 +16,13 @@ import pushroute.InAppMessage
 import pushroute.LogLevel
 import pushroute.Push
 import pushroute.PushButton
+import pushroute.PushChannel
 import pushroute.PushFcm
+import pushroute.PushImportance
 import pushroute.PushNotification
 import pushroute.PushOptions
 import pushroute.PushState
+import pushroute.PushVisibility
 import pushroute.TagValue
 
 private object myBackend { fun pushProof(userId: String): String? = userId }
@@ -36,10 +37,23 @@ class LoudApp : Application() {
     override fun onCreate() {
         super.onCreate()
         // In Application.onCreate, before Push.initialize.
-        NotificationManagerCompat.from(this).createNotificationChannel(
-            NotificationChannelCompat.Builder("messages", NotificationManagerCompat.IMPORTANCE_HIGH).setName("Messages").build(),
-        )
+        Push.Notifications.createChannel(this, PushChannel("messages", "Messages").apply { importance = PushImportance.HIGH })
+        channels(this)
     }
+}
+
+private fun channels(context: Context) {
+    Push.Notifications.createChannelGroup(context, "shop", "Shop")
+    Push.Notifications.createChannel(context, PushChannel("offers", "Offers").apply {
+        description = "What is on sale"
+        group = "shop"
+        importance = PushImportance.HIGH
+        sound = "chime"                          // res/raw/chime; "none" for no sound
+        vibration = listOf(0, 200, 100, 200)     // milliseconds: wait, vibrate, wait...
+        light = "#3366CC"
+        badge = false                            // no dot on the icon of the app
+        visibility = PushVisibility.PRIVATE      // what a locked phone shows
+    })
 }
 
 class MyApp : Application() {
@@ -152,7 +166,8 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
             event.buttonId        // null when the notification itself was tapped
             event.button          // the button: id, text, url, reply, destructive, icon
             event.replyText       // what the person wrote, for a button that asks for a text
-            event.url             // the link of the message, or the pressed button's own
+            event.picture         // the one of a carousel that was tapped, or null
+            event.url             // the link of the message, or the one of the button or the picture
             event.data            // Map<String, String>
             event.notification    // everything else
         }
@@ -205,6 +220,18 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
         Push.Notifications.countArrival(notification)             // only goes up if the message asks for it
         Push.Notifications.countOpening(notification.messageId)   // when it is tapped
         Push.Notifications.countOpening(notification.messageId, button.id)   // or one of its buttons
+    }
+
+    fun blockActivities() {
+        Push.Activities.follow("Match")      // at every launch: your backend may start the ones of this type here
+        Push.Activities.show("match-1")      // a button "Follow this match"
+        Push.Activities.stop("match-1")      // off the screen, for good
+    }
+
+    fun blockDrawer() {
+        Push.Activities.setDrawer { context, activity, builder ->
+            builder.setContentTitle("${activity.contentState["home"]} - ${activity.contentState["away"]}").build()   // null: the one of the SDK
+        }
     }
 
     fun blockInApp() {

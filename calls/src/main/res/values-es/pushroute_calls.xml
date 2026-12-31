@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pushroute_calls_channel_name">Llamadas entrantes</string>
+    <string name="pushroute_calls_incoming">Llamada entrante</string>
+    <string name="pushroute_calls_incoming_video">Videollamada entrante</string>
+    <string name="pushroute_calls_answer">Contestar</string>
+    <string name="pushroute_calls_decline">Rechazar</string>
+</resources>

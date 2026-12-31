@@ -52,7 +52,7 @@ jobs:
       - run: ./gradlew test assembleRelease
       # What the SDK adds to an app stays under its limits.
       - run: ./scripts/sizes.sh
-      # No public call is gone or changed: the API is compared with the one kept in core/api and fcm/api. And Android lint.
+      # No public call is gone or changed: the API is compared with the one kept in core/api, fcm/api and calls/api. And Android lint.
       - run: ./gradlew checkKotlinAbi lint
       - run: python3 -m unittest scripts/test_publish_maven.py scripts/test_version.py
       # The same bundle a release publishes, with a key that is made here and lasts as long as this job.

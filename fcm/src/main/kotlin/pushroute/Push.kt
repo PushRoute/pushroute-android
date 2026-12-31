@@ -8,7 +8,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -21,7 +20,6 @@ import java.io.IOException
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
-import kotlin.coroutines.resume
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -31,16 +29,15 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import pushroute.core.HttpTransport
 import pushroute.core.InAppStore
 import pushroute.core.Inbox
 import pushroute.core.Platform
 import pushroute.core.PushEngine
+import pushroute.core.ServerClock
 import pushroute.core.UrlConnectionTransport
 
 /**
@@ -84,8 +81,12 @@ public object Push {
 
     /**
      * Call it in `Application.onCreate`, so that it has run when a message starts
-     * the app with no screen. It does no work on the calling thread. A second call
-     * changes nothing, but for [PushOptions.opensLinks] when the app is the same.
+     * the app with no screen. It does no work on the calling thread. A second call with the same
+     * changes nothing, but for [PushOptions.opensLinks].
+     *
+     * With another [appId], [appKey] or [baseUrl], as from a menu that changes the environment, the SDK goes on with those from
+     * that call. Another [appId] starts from nothing: a new device with no tags, no groups and nobody logged in, while the
+     * device of the app before is erased from its server, with no connection as soon as there is one.
      *
      * @param appKey the public key of the app, never its server key.
      * @param baseUrl where the platform is, as in "https://api.pushroute.dev".
@@ -113,7 +114,8 @@ public object Push {
      * With those entries the SDK also starts by itself when a message, a new token or a tap on a
      * notification starts the app before any code of it called [initialize]: what a framework such as
      * React Native or Flutter does, whose code runs only once a screen shows. It says nothing about
-     * [PushOptions.opensLinks]: what the app gave the last time, also in an earlier start, goes on.
+     * [PushOptions.opensLinks]: what the app gave the last time, also in an earlier start, goes on. So does
+     * another app that it gave to the [initialize] with an app id, until the manifest itself changes.
      *
      * @return false when an entry is missing or empty: nothing is started, and the log says which.
      */
@@ -141,21 +143,25 @@ public object Push {
         opensLinks: Boolean? = options.opensLinks,
     ) {
         synchronized(lock) {
-            runtime?.let {
-                if (it.config != config) {
-                    PushLog.warn("initialize was called again with another app id, key or address: ignored in this run")
-                } else {
-                    // The SDK may have started from the manifest, before the code of the app could say it.
-                    if (opensLinks != null && opensLinks != it.opensLinks) it.chooseLinks(opensLinks)
-                    if (it.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
-                        PushLog.warn("initialize was called again with other options: ignored in this run")
-                    }
+            val before = runtime
+            // What the code of the app gave wins over the manifest, whichever comes last.
+            if (before != null && (before.config == config || opensLinks == null)) {
+                // The SDK may have started from the manifest, before the code of the app could say it.
+                if (opensLinks != null && opensLinks != before.opensLinks) before.chooseLinks(opensLinks)
+                if (before.config == config && before.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
+                    PushLog.warn("initialize was called again with other options: ignored in this run")
                 }
                 return
             }
+            if (before != null) {
+                PushLog.info("initialize was called with another app id, key or address: going on with those")
+                // What was asked of it before it had read its files is asked of the next.
+                early += before.close()
+                states.value = PushState.UNKNOWN
+            }
             val app = context.applicationContext
             secondProcess(app)?.let { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") }
-            val new = Runtime(app, config, transport, platform ?: FirebasePlatform(app), options)
+            val new = Runtime(app, config, transport, platform ?: FirebasePlatform(app), options, before?.scope?.coroutineContext?.job, isChosen = opensLinks != null)
             opensLinks?.let(new::chooseLinks)
             runtime = new
             new.tell { it.proofProvider = proofs }
@@ -183,6 +189,7 @@ public object Push {
         synchronized(earlyRefusals) { earlyRefusals.clear() }
         Notifications.reset()
         InAppScreen.reset()
+        LiveDesk.reset()
     }
 
     internal fun tell(command: (PushEngine) -> Unit) {
@@ -304,26 +311,24 @@ public object Push {
         list += item
     }
 
-    /** The app's code: what it throws must not take the message, or the SDK, with it. */
-    private inline fun guarded(listener: () -> Unit) {
-        try {
-            listener()
-        } catch (error: RuntimeException) {
-            PushLog.error("a listener of the app threw ${error.javaClass.simpleName}")
-        }
-    }
-
     /**
      * Says who uses the app. [proof] is a short-lived token that only the app's
      * backend can make, with the app's login key; the SDK carries it and cannot
      * make one. Calling it again for the same user costs nothing.
      */
     @JvmStatic
-    public fun login(userId: String, proof: String): Unit = tell { it.login(userId, proof) }
+    public fun login(userId: String, proof: String): Unit = tell {
+        it.login(userId, proof)
+        LiveDesk.personMayHaveChanged()
+    }
 
     /** Nobody uses the app now: messages to the user given to [login] no longer reach this device. With nobody logged in it does nothing. */
     @JvmStatic
-    public fun logout(): Unit = tell { it.logout() }
+    public fun logout(): Unit = tell {
+        it.logout()
+        Conversations.forget()
+        LiveDesk.personMayHaveChanged()
+    }
 
     /**
      * Asked for a new proof when the server refuses the one given to [login],
@@ -375,7 +380,12 @@ public object Push {
     @JvmStatic
     public fun eraseData() {
         Notifications.forget()
-        tell { it.erase() }
+        LiveDesk.forget()
+        tell {
+            it.erase()
+            Conversations.forget()
+            runtime?.app?.let(WidgetDesk::forget)
+        }
     }
 
     /** The id the SDK made for this installation. Null until [initialize] has read it. */
@@ -547,6 +557,33 @@ public object Push {
         }
 
         /**
+         * Makes a notification channel, for the messages that name it in `androidChannel`. Call it in
+         * `Application.onCreate`: a message may start the app with no screen. Making it again is safe, and changes only the
+         * name, the description and the group, or an importance that goes down if the person never touched the channel. For
+         * the rest, a channel with another id. False before Android 8, which has none, or if it could not be made: the log
+         * says why.
+         */
+        @JvmStatic
+        public fun createChannel(context: Context, channel: PushChannel): Boolean = Channels.create(context, channel)
+
+        /**
+         * Takes a channel away from the settings. Its notifications leave the screen, and a later message for it goes to the
+         * default one. Made again with the same id, it is as the person left it.
+         */
+        @JvmStatic
+        public fun deleteChannel(context: Context, id: String): Unit = Channels.delete(context, id)
+
+        /** A title over several channels in the settings. Make it before its channels. [description] is of Android 9 and later. */
+        @JvmStatic
+        @JvmOverloads
+        public fun createChannelGroup(context: Context, id: String, name: String, description: String? = null): Boolean =
+            Channels.createGroup(context, id, name, description)
+
+        /** Takes away a group, with all its channels. */
+        @JvmStatic
+        public fun deleteChannelGroup(context: Context, id: String): Unit = Channels.deleteGroup(context, id)
+
+        /**
          * Shows the system's question when it can still be shown (Android 13 and
          * later, never answered or answered no once). True when notifications are
          * allowed afterwards. Ask when the person has just done something that
@@ -555,7 +592,9 @@ public object Push {
          */
         public suspend fun requestPermission(activity: Activity): Boolean {
             tell { it.startAgain() }
-            return suspendCancellableCoroutine { waiting -> Permissions.request(activity) { if (waiting.isActive) waiting.resume(it) } }
+            val answer = CompletableDeferred<Boolean>()
+            Permissions.request(activity) { answer.complete(it) }
+            return answer.await()
         }
 
         /** The same, for Java. [callback] is called on the main thread. */
@@ -577,7 +616,7 @@ public object Push {
             if (waiting.isEmpty()) return
             main.post { waiting.forEach { guarded { listener.onClick(it.event) } } }
             val current = runtime ?: return
-            current.scope.launch(Dispatchers.IO) { saveEarly(current.app) }
+            current.scope.away { saveEarly(current.app) }
         }
 
         /** Takes away a listener given to [addClickListener]. */
@@ -604,7 +643,7 @@ public object Push {
             silent += listener
             val waiting = synchronized(earlySilent) { ArrayList(earlySilent).also { earlySilent.clear() } }
             // On a background thread, as the rest: the listener may do work that the main thread must not.
-            if (waiting.isNotEmpty()) background.launch { waiting.forEach { guarded { listener.onSilent(it) } } }
+            if (waiting.isNotEmpty()) background.away { waiting.forEach { guarded { listener.onSilent(it) } } }
         }
 
         /** Takes away a listener given to [addSilentListener]. */
@@ -665,12 +704,9 @@ public object Push {
             forgotten = true
             synchronized(earlyClicks) { earlyClicks.clear() }
             synchronized(earlySilent) { earlySilent.clear() }
-            val current = runtime ?: return
-            current.scope.launch(Dispatchers.IO) {
-                // Before the first unlock of the phone there is nothing to delete yet.
-                current.ready.await()
-                saveEarly(current.app)
-            }
+            // Before it has read its files there is nothing to delete yet, and it looks at this once it has.
+            val current = runtime?.takeIf { it.engine != null } ?: return
+            current.scope.away { saveEarly(current.app) }
         }
 
         internal fun arrivedInForeground(event: ForegroundEvent) {
@@ -750,6 +786,48 @@ public object Push {
         public fun refresh(): Unit = tell { it.refreshInApp() }
     }
 
+    /**
+     * Live activities: a match, an order or a trip that stays on the screen, also on the lock screen, and that the
+     * backend of the app changes by push. The SDK shows each as a notification that stays, changes with no sound and
+     * goes by itself. From Android 16 the system may raise it as a Live Update, if the manifest of the app has the
+     * permission `android.permission.POST_PROMOTED_NOTIFICATIONS`.
+     */
+    public object Activities {
+        /**
+         * From now on the backend may start activities of this type on this phone, also with the app closed. Call it at
+         * every launch, after [initialize], for each type.
+         *
+         * @param type the `type` the backend gives them: up to 64 letters, digits, "_" or ".".
+         */
+        @JvmStatic
+        public fun follow(type: String): Unit = LiveDesk.follow(type, true)
+
+        /** The backend starts no more of this type here. The ones on the screen stay. */
+        @JvmStatic
+        public fun unfollow(type: String): Unit = LiveDesk.follow(type, false)
+
+        /**
+         * Shows an activity that the person asked for, as with a button "Follow this match", and follows it. When the
+         * server does not know the [id] yet, it is asked for again for some minutes.
+         */
+        @JvmStatic
+        public fun show(id: String): Unit = LiveDesk.show(id)
+
+        /** Takes an activity off the screen, as the person does with a swipe. Only [show] brings it back. */
+        @JvmStatic
+        public fun stop(id: String): Unit = LiveDesk.stop(id)
+
+        /** Draws the activities in the place of the SDK. Set it in `Application.onCreate`. Null: the SDK draws them. */
+        @JvmStatic
+        public fun setDrawer(drawer: LiveActivityDrawer?) {
+            LiveDesk.drawer = drawer
+        }
+
+        /** Whether the system raises them on this phone, with their chip in the status bar: from Android 16, with the permission, unless the person turned it off. */
+        @JvmStatic
+        public val arePromoted: Boolean get() = runtime?.let { LiveDrawer.arePromoted(it.app) } ?: false
+    }
+
     private const val TAG = "Push"
     private const val MAX_EARLY = 500
     private const val MAX_WAITING = 10
@@ -758,13 +836,22 @@ public object Push {
 internal data class Config(val appId: String, val appKey: String, val baseUrl: String)
 
 /** What exists from [Push.initialize] on. */
-internal class Runtime(val app: Context, val config: Config, transport: HttpTransport, platform: Platform, val options: PushOptions) {
+internal class Runtime(
+    val app: Context, given: Config, transport: HttpTransport, platform: Platform, val options: PushOptions,
+    /** What the one before was doing, when the app calls [Push.initialize] with something else: both use the same files. */
+    before: Job? = null,
+    /** By the code of the app, and not by the manifest. */
+    private val isChosen: Boolean = true,
+) {
+    @Volatile var config: Config = given
+        private set
     /** Lives as long as the process, like the SDK; [close] ends it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val ready = CompletableDeferred<PushEngine>()
     @Volatile var engine: PushEngine? = null
         private set
-    val inbox = Inbox(File(folder(app), "seen"))
+    private val clock = clock(app)
+    val inbox = inbox(app, clock)
     /** Calls made while the files are read. Null from then on: each is applied when it is made. */
     private var waiting: ArrayList<(PushEngine) -> Unit>? = ArrayList()
     private val gate = Any()
@@ -776,8 +863,11 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
 
     /** The files of the app can be read: not before the person unlocks the phone for the first time after it starts. */
     private val unlocked = CompletableDeferred<Unit>()
-    private val unlocks = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) { unlocked.complete(Unit) }
+    private val unlocks = Hears { unlocked.complete(Unit) }
+
+    /** What the system says to every app. */
+    private class Hears(private val then: () -> Unit) : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) = then()
     }
 
     /** An app with a part that runs before that starts the SDK then too: reading nothing would make it another device. */
@@ -793,11 +883,14 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
     /** Also for the next start: a tap may start the app from the manifest, before its code says it again. */
     fun chooseLinks(open: Boolean) {
         opensLinks = open
-        scope.launch(Dispatchers.IO) {
-            unlocked.await()
-            // Whichever runs last keeps what was said last.
-            synchronized(linksFile) { keepOpensLinks(app, opensLinks != false) }
-        }
+        // Before it has read its files it cannot write them either, and it looks at this once it has.
+        if (engine != null) scope.away(work = ::keepLinks)
+    }
+
+    /** Whichever runs last keeps what was said last. */
+    private fun keepLinks() {
+        val open = opensLinks ?: return
+        synchronized(linksFile) { keepOpensLinks(app, open) }
     }
 
     /** Screens of the app that are showing, also those that started before [Push.initialize]: see [Screens]. */
@@ -807,7 +900,10 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
     val isForeground: Boolean get() = started > 0
 
     /** Back on the screen: the permission may have changed in the settings, and a day may have passed. */
-    fun cameToScreen() = tell { it.refresh() }
+    fun cameToScreen() {
+        tell { it.refresh() }
+        LiveDesk.started()
+    }
 
     fun leftScreen() {
         InAppScreen.away()
@@ -818,71 +914,79 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
     /** A screen came to the front since this started: the one that was in front before is not handed over again. */
     @Volatile private var resumedSinceStart = false
 
-    private val screens = object : Application.ActivityLifecycleCallbacks {
-        override fun onActivityStarted(activity: Activity) {}
-        override fun onActivityStopped(activity: Activity) {}
-        override fun onActivityCreated(activity: Activity, savedInstanceState: Bundle?) {}
-        override fun onActivityResumed(activity: Activity) {
-            if (activity.isOwn()) return
-            resumedSinceStart = true
-            InAppScreen.resumed(activity)
-        }
-        override fun onActivityPaused(activity: Activity) {
-            if (!activity.isOwn()) InAppScreen.paused(activity)
-        }
-        override fun onActivitySaveInstanceState(activity: Activity, outState: Bundle) {}
-        override fun onActivityDestroyed(activity: Activity) = InAppScreen.destroyed(activity)
+    fun resumed(activity: Activity) {
+        resumedSinceStart = true
+        InAppScreen.resumed(activity)
     }
 
     /** The system tells it only while the app runs; the rest of the time the next start sees it. */
-    private val zones = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) = tell { it.refresh() }
-    }
+    private val zones = Hears { tell { it.refresh() } }
 
     init {
         // Normally already watched since the process started, by ScreensProvider; if an app removed it, from here on.
         (app as? Application)?.let(Screens::watch)
         Screens.runtime = this
-        (app as? Application)?.registerActivityLifecycleCallbacks(screens)
-        scope.launch {
-            // Reading the files and the keystore takes a moment: never on the thread that started the app.
-            val (made, inApp) = withContext(Dispatchers.IO) {
-                waitForFiles()
-                val folder = folder(app)
-                val inApp = InAppStore(File(folder, "inapp.json"))
-                PushEngine(
-                    scope, transport, config.baseUrl, config.appId, config.appKey,
-                    stateFile = File(folder, "state.json"), secrets = KeystoreSecretStore(File(folder, "secret")),
-                    platform = platform, appVersion = appVersion(app), tokenOnceAllowed = options.tokenOnlyWhenAllowed,
-                    inApp = inApp, visible = { isForeground },
-                ).apply { uptime = { SystemClock.elapsedRealtime() to bootId(app) } } to inApp
-            }
-            made.onRefused = Push::refused
-            engine = made
-            // In the order they were asked for, and before any made from here on.
-            synchronized(gate) {
-                waiting?.forEach { it(made) }
-                waiting = null
-            }
-            ready.complete(made)
-            InAppScreen.use(this@Runtime, inApp)
-            // A screen that was already in front: the messages inside the app may show on it.
-            // Only if it came to the front before this started: one that came after was handed over already, and doing it
-            // again, maybe after the message was taken away, could show it again.
-            Screens.inFront?.let { screen ->
-                Handler(Looper.getMainLooper()).post {
-                    if (!resumedSinceStart && Push.runtime === this@Runtime && Screens.inFront === screen) InAppScreen.resumed(screen)
+        // Reading the files and the keystore takes a moment: never on the thread that started the app.
+        scope.launch(Dispatchers.IO) {
+            before?.join()
+            waitForFiles()
+            // Before the first unlock nobody could read which app the code gave last: the one of the manifest would take its place.
+            if (!isChosen) ManifestConfig.read(app, quiet = true)?.let { config = it.first }
+            val made = start(transport, platform)
+            var told = made.installation
+            made.status.collect {
+                Push.changed(this@Runtime)
+                LiveDesk.personMayHaveChanged()
+                // The server lost this device, and hears again what it does not hear with the registration.
+                if (told != made.installation) {
+                    told = made.installation
+                    LiveDesk.tokenChanged()
                 }
             }
-            made.refresh()
-            launch { made.status.collect { Push.changed(this@Runtime) } }
-            withContext(Dispatchers.IO) {
-                Push.Notifications.saveEarly(app)
-                MediaLoader.sweep(app)
-                // Only the system can send this one.
-                app.registerReceiver(zones, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+        }
+    }
+
+    /** Reads the disk. */
+    private fun start(transport: HttpTransport, platform: Platform): PushEngine {
+        val folder = folder(app)
+        // Before the notes of the app before are gone.
+        if (isChosen) ManifestConfig.choose(app, config)
+        val inApp = InAppStore(File(folder, "inapp.json"))
+        val made = PushEngine(
+            scope, { request -> transport.send(request).also { clock.answered(it.date) } }, config.baseUrl, config.appId, config.appKey,
+            stateFile = File(folder, "state.json"), secrets = KeystoreSecretStore(File(folder, "secret")),
+            platform = platform, appVersion = appVersion(app), tokenOnceAllowed = options.tokenOnlyWhenAllowed,
+            inApp = inApp, visible = { isForeground }, farewells = KeystoreSecretStore(File(folder, "farewells")),
+        )
+        made.uptime = { uptime(app) }
+        made.onRefused = Push::refused
+        engine = made
+        if (made.isAnotherApp) LiveDesk.forgetNow(app)
+        // In the order they were asked for, and before any made from here on.
+        synchronized(gate) {
+            waiting?.forEach { it(made) }
+            waiting = null
+        }
+        ready.complete(made)
+        InAppScreen.use(this, inApp)
+        // A screen that was already in front: the messages inside the app may show on it.
+        // Only if it came to the front before this started: one that came after was handed over already, and doing it
+        // again, maybe after the message was taken away, could show it again.
+        Screens.inFront?.let { screen ->
+            Handler(Looper.getMainLooper()).post {
+                if (!resumedSinceStart && Push.runtime === this && Screens.inFront === screen) InAppScreen.resumed(screen)
             }
         }
+        made.refresh()
+        LiveDesk.started()
+        scope.away {
+            keepLinks()
+            Push.Notifications.saveEarly(app)
+            MediaLoader.sweep(app)
+            // Only the system can send this one.
+            app.registerReceiver(zones, IntentFilter(Intent.ACTION_TIMEZONE_CHANGED))
+        }
+        return made
     }
 
     fun tell(command: (PushEngine) -> Unit) {
@@ -914,9 +1018,7 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
         if (syncJob == wanted) return
         syncJob = wanted
         // A call to the system, never on the main thread; whichever runs last does what is wanted last.
-        scope.launch(Dispatchers.IO) {
-            synchronized(jobs) { if (syncJob == true) PushSyncJob.schedule(app) else PushSyncJob.cancel(app) }
-        }
+        scope.away { synchronized(jobs) { if (syncJob == true) PushSyncJob.schedule(app) else PushSyncJob.cancel(app) } }
     }
 
     /** Null when the message does not ask for it. */
@@ -926,27 +1028,25 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
                 val engine = ready.await()
                 engine.received(notification.messageId)
                 // Sent now if it can be: the system may end the process soon. If not, it waits with the rest.
-                withTimeoutOrNull(5_000L) { engine.confirmed(engine.mark()) }
+                engine.answers(5_000)
             }
         } else {
             null
         }
 
-    fun close() {
+    /** What was asked for and never applied. */
+    fun close(): List<(PushEngine) -> Unit> {
         if (Screens.runtime === this) Screens.runtime = null
-        (app as? Application)?.unregisterActivityLifecycleCallbacks(screens)
         scope.cancel()
         for (one in listOf(zones, unlocks)) try { app.unregisterReceiver(one) } catch (_: IllegalArgumentException) {}
+        return synchronized(gate) { waiting.orEmpty().also { waiting = null } }
     }
-
-    /** The two activities of the SDK show nothing: with only them, the app is not on the screen. */
-    private fun Activity.isOwn() = this is NotificationOpenActivity || this is PermissionActivity
 
     companion object {
         /** Outside the backups: a restore on another phone must not bring this one's identity. */
         fun folder(context: Context) = File(context.noBackupFilesDir, "pushroute")
 
-        private fun canReadFiles(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
+        fun canReadFiles(context: Context): Boolean = Build.VERSION.SDK_INT < Build.VERSION_CODES.N ||
             (context.getSystemService(Context.USER_SERVICE) as? UserManager)?.isUserUnlocked != false
 
         /** An empty file, there only while the app opens the links itself. */
@@ -968,6 +1068,12 @@ internal class Runtime(val app: Context, val config: Config, transport: HttpTran
                 PushLog.warn("opensLinks could not be kept for the next start: is the storage full?")
             }
         }
+
+        private fun uptime(context: Context) = SystemClock.elapsedRealtime() to bootId(context)
+
+        private fun clock(context: Context) = ServerClock(File(folder(context), "clock"), uptime = { uptime(context) })
+
+        fun inbox(context: Context, clock: ServerClock = clock(context)) = Inbox(File(folder(context), "seen"), clock::now)
 
         /** Another at each start of the phone, from Android 7. Before it none: the phone's time is used. */
         private fun bootId(context: Context): String =
@@ -995,13 +1101,9 @@ internal class FirebasePlatform(private val app: Context) : Platform {
 
     override suspend fun token(): String? = try {
         // Without connection Firebase tries for long. What comes later reaches the service, which registers again.
-        withTimeoutOrNull(TOKEN_WAIT) {
-            suspendCancellableCoroutine { waiting ->
-                FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
-                    if (waiting.isActive) waiting.resume(if (task.isSuccessful) task.result else null)
-                }
-            }
-        }
+        val answer = CompletableDeferred<String?>()
+        FirebaseMessaging.getInstance().token.addOnCompleteListener { answer.complete(if (it.isSuccessful) it.result else null) }
+        withTimeoutOrNull(TOKEN_WAIT) { answer.await() }
     } catch (_: IllegalStateException) {
         if (!warned) PushLog.error("Firebase is not set up in this app (google-services.json): there is no push token, so nothing can be sent to it")
         warned = true

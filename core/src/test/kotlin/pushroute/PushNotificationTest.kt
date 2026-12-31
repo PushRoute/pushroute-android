@@ -161,13 +161,14 @@ class PushNotificationTest {
         val bad = listOf(
             "intent://x#Intent;component=a/.B;end", "INTENT:x", "file:///data/x", "content://x/1", "javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,x",
             "blob:x", "about:blank", "android-app://com.x", " javascript:alert(1)", "java\\nscript:alert(1)", "java\\u0000script:x", "https://e.com/a b",
+            "http://e.com", "HTTP://e.com/a",
         )
         for (url in bad) {
             val message = push("""{"id":"m","url":"$url","buttons":[{"id":"a","text":"A","url":"$url"}]}""")!!
             assertNull(message.url, url)
             assertNull(message.buttons.single().url, url)
         }
-        for (url in listOf("https://e.com/p?a=1#b", "http://e.com", "shop://orders/5", "SHOP:x", "com.example.app+x://y", "orders/5")) {
+        for (url in listOf("https://e.com/p?a=1#b", "shop://orders/5", "SHOP:x", "com.example.app+x://y", "orders/5")) {
             assertEquals(url, push("""{"id":"m","url":"$url"}""")!!.url)
         }
     }

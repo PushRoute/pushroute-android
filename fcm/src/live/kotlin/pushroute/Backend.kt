@@ -15,6 +15,8 @@ class Backend(private val server: String) {
     val appId = "sdk-android-" + UUID.randomUUID().toString().take(8)
     val ingest = "$server/ingest"
     val appKey: String
+    /** What signs who logs in: only the backend of an app has it. */
+    val loginKey: String
     private val serverKey: String
 
     init {
@@ -25,19 +27,34 @@ class Backend(private val server: String) {
         val made = call("POST", "/console/v1/teams/$team/apps", person, JSONObject().put("id", appId).put("name", "Tests of the Android SDK"))
         call("PATCH", "/console/v1/apps/$appId", person, JSONObject().put("receiptPercent", 100).put("outcomes", JSONArray().put("purchase").put("signup")))
         appKey = made.getString("publicKey")
-        serverKey = made.getString("serverKey")
+        // A server from before the keys with a name gives one with the app.
+        serverKey = made.optString("serverKey").ifEmpty { call("POST", "/console/v1/apps/$appId/keys", person, JSONObject().put("name", "Tests").put("role", "fullAccess").put("reason", "the tests of the SDK")).getString("secret") }
+        loginKey = made.getString("loginKey")
     }
 
     internal val config get() = Config(appId, appKey, ingest)
 
     /** Sends it and gives its id and the data as it left for Firebase. */
     fun send(device: String, message: JSONObject): Pair<String, Map<String, String>> {
-        message.put("audience", JSONObject().put("devices", JSONArray().put(device))).put("defaultLanguage", "en").put("ttlSeconds", 600)
+        val (id, pushes) = sendTo(JSONObject().put("devices", JSONArray().put(device)), message)
+        return id to pushes[0]
+    }
+
+    /** The same to an audience, with the data of each push that left: there may be none. */
+    fun sendTo(audience: JSONObject, message: JSONObject): Pair<String, List<Map<String, String>>> {
+        val (id, all) = sent(audience, message)
+        return id to all.map { one -> one.getJSONObject("data").let { data -> data.keys().asSequence().associateWith { data.getString(it) } } }
+    }
+
+    /** The same, with each push as Firebase gets it. */
+    fun sent(audience: JSONObject, message: JSONObject, seconds: Int? = 600): Pair<String, List<JSONObject>> {
+        message.put("audience", audience)
+        if (!message.optBoolean("silent")) message.put("defaultLanguage", "en")
+        if (seconds != null) message.put("ttlSeconds", seconds)
         val id = api("POST", "/messages", message).getString("id")
         eventually("message $id leaves") { message(id).getString("state") == "finished" }
-        val push = call("GET", "/local/outbox?app=$appId&message=$id", serverKey).getJSONArray("pushes").getJSONObject(0)
-        val data = push.getJSONObject("payload").getJSONObject("body").getJSONObject("message").getJSONObject("data")
-        return id to data.keys().asSequence().associateWith { data.getString(it) }
+        val pushes = call("GET", "/local/outbox?app=$appId&message=$id", serverKey).getJSONArray("pushes")
+        return id to (0 until pushes.length()).map { pushes.getJSONObject(it).getJSONObject("payload").getJSONObject("body").getJSONObject("message") }
     }
 
     /**
@@ -61,7 +78,33 @@ class Backend(private val server: String) {
     fun device(id: String): JSONObject = api("GET", "/devices/$id")
     fun erase(id: String) { api("DELETE", "/devices/$id") }
 
-    private fun api(method: String, path: String, body: JSONObject? = null) = call(method, "/api/v1/apps/$appId$path", serverKey, body)
+    /** Null where the server has no such thing. */
+    fun kept(path: String): JSONObject? = try { api("GET", path) } catch (error: IllegalStateException) { if (": 404 " in error.message.orEmpty()) null else throw error }
+
+    fun api(method: String, path: String, body: JSONObject? = null) = call(method, "/api/v1/apps/$appId$path", serverKey, body)
+
+    /** A call about a live activity, as [api]: another word for it so that a test reads as what a backend does. */
+    fun activity(method: String, path: String, body: JSONObject): JSONObject = api(method, path, body)
+
+    /** False for a server that does not know the field: it refuses the whole activity. */
+    fun takesAndroidActivities(): Boolean = try {
+        val probe = JSONObject().put("id", "probe").put("type", "Probe").put("audience", JSONObject().put("devices", JSONArray().put("nobody-" + UUID.randomUUID())))
+            .put("remoteStart", false).put("contentState", JSONObject()).put("android", JSONObject().put("title", "a"))
+        api("POST", "/activities", probe)
+        true
+    } catch (error: IllegalStateException) {
+        if (" 400 " !in error.message.orEmpty()) throw error
+        false
+    }
+
+    /** The data of the pushes of live activities to a token or a topic of Google, the last one first. */
+    fun activityPushes(target: String): List<Map<String, String>> {
+        val pushes = call("GET", "/local/outbox?app=$appId", serverKey).getJSONArray("pushes")
+        return (0 until pushes.length()).map(pushes::getJSONObject).filter { it.optBoolean("liveActivity") && it.optString("target") == target }.map { push ->
+            val data = push.getJSONObject("payload").getJSONObject("body").getJSONObject("message").getJSONObject("data")
+            data.keys().asSequence().associateWith { data.getString(it) }
+        }
+    }
 
     private fun call(method: String, path: String, key: String, body: JSONObject? = null): JSONObject {
         val connection = URL(server + path).openConnection() as HttpURLConnection
@@ -83,13 +126,13 @@ class Backend(private val server: String) {
     }
 
     companion object {
-        /** The data of every Android push in the outbox of the server. */
+        /** The data of every Android message in the outbox of the server. The live activities are read apart. */
         fun outbox(server: String): List<Map<String, String>> {
             val text = (URL("$server/local/outbox?limit=1000").openConnection() as HttpURLConnection).inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
             val pushes = JSONObject(text).getJSONArray("pushes")
             return (0 until pushes.length()).mapNotNull { at ->
                 val data = pushes.getJSONObject(at).optJSONObject("payload")?.optJSONObject("body")?.optJSONObject("message")?.optJSONObject("data")
-                data?.let { fields -> fields.keys().asSequence().associateWith { fields.getString(it) } }
+                data?.takeUnless { it.has("activity") }?.let { fields -> fields.keys().asSequence().associateWith { fields.getString(it) } }
             }
         }
 
@@ -101,8 +144,9 @@ class Backend(private val server: String) {
 /** A token of its own: the server gives a token to one device only. */
 class LivePlatform : Platform {
     val token = "token-" + UUID.randomUUID()
+    @Volatile var allowed = true
     override suspend fun token(): String? = token
-    override fun notificationsAllowed(): Boolean = true
+    override fun notificationsAllowed(): Boolean = allowed
     override fun language(): String = "en-US"
 }
 

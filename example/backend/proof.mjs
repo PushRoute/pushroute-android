@@ -3,7 +3,8 @@ import { sign } from "node:crypto";
 // loginKey: the private login key of the app, the PEM text the platform gave once.
 export function pushProof(userId, appId, loginKey) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const claims = { sub: userId, aud: appId, exp: Math.floor(Date.now() / 1000) + 600 };
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { sub: userId, aud: appId, iat: now, exp: now + 600 };
   const text = part({ alg: "ES256", typ: "JWT" }) + "." + part(claims);
   const signature = sign("sha256", Buffer.from(text), { key: loginKey, dsaEncoding: "ieee-p1363" });
   return text + "." + signature.toString("base64url");

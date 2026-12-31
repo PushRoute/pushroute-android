@@ -6,7 +6,6 @@ import android.app.job.JobScheduler
 import android.app.job.JobService
 import android.content.ComponentName
 import android.content.Context
-import android.content.pm.PackageManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,7 +57,7 @@ public class PushSyncJob : JobService() {
                 jobs.schedule(job)
             } catch (error: RuntimeException) {
                 // Too many jobs in the app, or a service removed from the manifest: the next start sends it.
-                PushLog.warn("what waits could not be left to the system: ${error.javaClass.simpleName}")
+                warn("what waits could not be left to the system", error)
             }
         }
 
@@ -67,10 +66,6 @@ public class PushSyncJob : JobService() {
             jobs.cancel(id(context))
         }
 
-        private fun id(context: Context): Int = try {
-            context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getInt(META_JOB_ID, JOB_ID) ?: JOB_ID
-        } catch (_: PackageManager.NameNotFoundException) {
-            JOB_ID
-        }
+        private fun id(context: Context): Int = context.metaData?.getInt(META_JOB_ID, JOB_ID) ?: JOB_ID
     }
 }

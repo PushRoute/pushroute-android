@@ -29,7 +29,8 @@ func pushProof(userID, appID, loginKey string) (string, error) {
 	if !ok {
 		return "", errors.New("the login key is not a P-256 key")
 	}
-	claims, err := json.Marshal(map[string]any{"sub": userID, "aud": appID, "exp": time.Now().Add(10 * time.Minute).Unix()})
+	now := time.Now().Unix()
+	claims, err := json.Marshal(map[string]any{"sub": userID, "aud": appID, "iat": now, "exp": now + 600})
 	if err != nil {
 		return "", err
 	}

@@ -68,12 +68,11 @@ class PushTest {
         assertTrue(Regex("[0-9a-f]{32}").matches(Push.deviceId!!))
     }
 
-    @Test fun `a second initialize changes nothing`() {
+    @Test fun `a second initialize with the same changes nothing`() {
         start()
         eventually("the device registers") { Push.deviceId != null }
         val first = Push.runtime
         start()
-        Push.initialize(app, "another", "pk_other", "https://other.test")
         assertTrue(first === Push.runtime)
     }
 

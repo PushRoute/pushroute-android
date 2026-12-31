@@ -23,7 +23,10 @@ public class HttpAnswer(
     public val body: String,
     /** The header `Retry-After`, as it came. */
     public val retryAfter: String? = null,
-)
+) {
+    /** The header `Date`, in milliseconds since 1970: what time it is there. 0 when it has none. */
+    public var date: Long = 0
+}
 
 /** The request cannot be made on this device, now or later: trying again is of no use. */
 @InternalPushApi
@@ -83,7 +86,7 @@ public class UrlConnectionTransport(
             }
             val status = connection.responseCode
             val stream: InputStream? = if (status >= 400) connection.errorStream else connection.inputStream
-            return HttpAnswer(status, stream?.use(::read).orEmpty(), connection.getHeaderField("Retry-After"))
+            return HttpAnswer(status, stream?.use(::read).orEmpty(), connection.getHeaderField("Retry-After")).also { it.date = connection.date }
         } catch (error: RuntimeException) {
             // Some versions of Android throw these for a broken address or a dead socket.
             throw IOException("the call failed", error)
@@ -108,7 +111,7 @@ public class UrlConnectionTransport(
 }
 
 /** The version of the library, which goes in every call. The build says the same: a test looks at it. */
-@InternalPushApi public const val SDK_VERSION: String = "0.5.0"
+@InternalPushApi public const val SDK_VERSION: String = "0.6.0"
 
 /** Who calls: the SDK and its version, and nothing of the phone nor of the app. */
 @InternalPushApi public const val USER_AGENT: String = "pushroute-android/$SDK_VERSION"
