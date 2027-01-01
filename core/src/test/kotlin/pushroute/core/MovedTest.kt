@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import pushroute.LoginProofProvider
 import pushroute.TagValue
 
 /** A new build of an app with another app id, or the same app at another address, with the same version. */
@@ -54,11 +53,9 @@ class MovedTest {
     @Test fun `the same app at another address registers there at once, with what was confirmed`() = runTest {
         val first = settled()
         val device = first.deviceId
-        other.validProofs += "proof-2"
+        other.validProofs += "proof-1"
 
         val moved = engine(toOther, otherHost)
-        // The proof of a login that was taken is not kept: the app gives another.
-        moved.proofProvider = LoginProofProvider { "proof-2" }
         moved.refresh()
         runCurrent()
 

@@ -72,7 +72,7 @@ internal object Clicks {
         val address = Uri.parse(url)
         val view = Intent(Intent.ACTION_VIEW, address)
         when (address.scheme?.lowercase()) {
-            "https" -> {}
+            "http", "https" -> {}
             null -> return false
             // A link of the app's own. Anything else is kept inside it, so that a message can never start another app's screen.
             else -> view.setPackage(activity.packageName)

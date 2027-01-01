@@ -194,10 +194,7 @@ internal data class Kept(
     val language: String? = null,
     /** As the server last answered. */
     val confirmed: Profile = Profile(),
-    /**
-     * The last proof given for the user, to log in again if the server loses the device. Not kept between runs: only a
-     * login that the server has not answered yet keeps its own, in the [queue].
-     */
+    /** The last proof given for the user, to log in again if the server loses the device. */
     val proof: String? = null,
     val queue: List<Op> = emptyList(),
     val nextSeq: Long = 1,
@@ -238,7 +235,7 @@ internal data class Kept(
     val registration: Long = 0,
 ) {
     /** Only what goes to the file. */
-    val lasting: Kept get() = copy(proof = null, sending = 0, due = false, refused = emptySet())
+    val lasting: Kept get() = copy(sending = 0, due = false, refused = emptySet())
 
     val status: PushState get() {
         val user = wanted.user
@@ -262,8 +259,7 @@ internal data class Kept(
         mapOf(
             "deviceId" to deviceId, "optedIn" to optedIn, "language" to language,
             "tags" to Op.raw(confirmed.tags), "groups" to confirmed.groups, "user" to confirmed.user,
-            // "proof": 0.4.0 and before wrote one there, and read a null as none.
-            "proof" to null, "queue" to queue.map(Op::json), "nextSeq" to nextSeq,
+            "proof" to proof, "queue" to queue.map(Op::json), "nextSeq" to nextSeq,
             "report" to report?.let { mapOf("token" to it.token, "language" to it.language, "appVersion" to it.appVersion, "allowed" to it.allowed, "timezone" to it.timezone) },
             "reportedAt" to reportedAt, "blank" to blank, "lastOpened" to lastOpened, "lastOpenedAt" to lastOpenedAt,
             // What follows is not known to 0.2.0, which leaves it out.
@@ -295,6 +291,7 @@ internal data class Kept(
                 optedIn = all["optedIn"] != false,
                 language = all.string("language"),
                 confirmed = Profile.of(all),
+                proof = all.string("proof"),
                 queue = all.list("queue").mapNotNull(Op::of),
                 nextSeq = all.long("nextSeq") ?: 1,
                 report = Json.asObject(all["report"])?.let {

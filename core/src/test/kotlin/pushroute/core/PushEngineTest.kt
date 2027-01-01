@@ -759,58 +759,20 @@ class PushEngineTest {
         assertEquals(setOf("g"), server.device.groups)
     }
 
-    @Test fun `the proof of a login that was taken stays in memory, and the next start asks for another`() = runTest {
+    @Test fun `the proof of a login that was taken is kept, and the next start logs in again with it`() = runTest {
         server.validProofs += "proof-1"
         val first = started()
         first.login("user-1", "proof-1")
-        first.joinGroup("g")
         runCurrent()
-        assertEquals("user-1", server.device.user)
-        assertFalse("proof-1" in file.readText())
 
         server.forget()
         server.requests.clear()
-        PushLog.level = LogLevel.NONE
         val next = engine()
-        next.refresh()
-        assertEquals("user-1", next.userId)
         next.joinGroup("h")
         runCurrent()
-        // Nobody gives another: the device is there with the rest, as nobody's, and the server is not asked again and again.
-        assertEquals(0, server.calls.count { it == "PUT device/user" })
-        assertNull(server.device.user)
-        assertEquals(setOf("g", "h"), server.device.groups)
-        assertEquals(LoginStatus.REFUSED, next.statusNow.login)
-        val calls = server.requests.size
-        next.refresh()
-        runCurrent()
-        assertEquals(calls, server.requests.size)
-
-        val asked = ArrayList<String>()
-        server.validProofs += "proof-2"
-        next.proofProvider = LoginProofProvider { user -> asked += user; "proof-2" }
-        runCurrent()
-        assertEquals(listOf("user-1"), asked)
         assertEquals("user-1", server.device.user)
-        assertFalse("proof-2" in file.readText())
-        PushLog.level = LogLevel.WARN
-    }
-
-    @Test fun `a proof that an earlier version kept is not used`() = runTest {
-        server.validProofs += "proof-1"
-        val first = started()
-        first.login("user-1", "proof-1")
-        runCurrent()
-        file.writeText(file.readText().replace(""""proof":null""", """"proof":"proof-1""""))
-        assertTrue("proof-1" in file.readText())
-        server.forget()
-        PushLog.level = LogLevel.NONE
-        val next = engine()
-        next.joinGroup("g")
-        runCurrent()
-        assertNull(server.device.user)
-        assertFalse("proof-1" in file.readText())
-        PushLog.level = LogLevel.WARN
+        assertEquals(setOf("h"), server.device.groups)
+        assertEquals(LoginStatus.LOGGED_IN, next.statusNow.login)
     }
 
     @Test fun `a login made without connection is sent by the next start with its own proof`() = runTest {
@@ -832,7 +794,6 @@ class PushEngineTest {
         runCurrent()
         assertEquals("user-1", server.device.user)
         assertEquals(LoginStatus.LOGGED_IN, third.statusNow.login)
-        assertFalse("proof-1" in file.readText())
     }
 
     @Test fun `a login that waits without a proof takes the one the app gives, whatever came after it`() = runTest {

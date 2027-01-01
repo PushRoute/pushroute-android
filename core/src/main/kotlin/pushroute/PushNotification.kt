@@ -96,9 +96,9 @@ public class PushNotification internal constructor(
 
         /**
          * A link with one of these could run code, read a file of the app or start a screen
-         * that is not exported, and `http` goes in the clear. The server refuses them; a message may come from an older one.
+         * that is not exported. The server refuses them; a message may come from an older one.
          */
-        private val dangerous = setOf("http", "javascript", "data", "file", "content", "intent", "android-app", "blob", "about")
+        private val dangerous = setOf("javascript", "data", "file", "content", "intent", "android-app", "blob", "about")
 
         /** The data of a Firebase message. Null when it is not a message of this platform. */
         @JvmStatic
