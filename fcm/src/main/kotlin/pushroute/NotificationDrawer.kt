@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.Icon
@@ -28,6 +29,9 @@ internal object NotificationDrawer {
     /** A notification of a group was taken away. */
     const val ACTION_REMOVED = "pushroute.REMOVED"
     const val EXTRA_GROUP = "pushroute.group"
+    /** The notification groups of the messages that name none. */
+    const val LOOSE = "pushroute.loose"
+    const val QUIET = "pushroute.loose.quiet"
     /** In the manifest of the app, as meta-data: a drawable and a colour of its own. */
     const val META_ICON = "pushroute.notification_icon"
     const val META_COLOR = "pushroute.notification_color"
@@ -67,7 +71,47 @@ internal object NotificationDrawer {
         // The same tag again takes the place of the one on the screen.
         manager.notify(notification.tag, ID, build(context, notification, media).build())
         // Android groups only under a summary; without one, older versions show the children loose.
-        notification.group?.takeIf { groups }?.let { manager.notify(summaryTag(it), ID, summary(context, it, notification.channel, notification.title, notification.body, open(context, notification, null)).build()) }
+        val group = groupOf(context, notification) ?: return
+        if (notification.group == null && !areMany(context, group, notification.tag)) return
+        manager.notify(summaryTag(group), ID, summary(context, group, notification.channel, notification.title, notification.body, open(context, notification, null)).build())
+    }
+
+    /**
+     * The notification group it goes in. What names none goes in one of the SDK: Android would put several under a group of its
+     * own, whose tap only opens the app, with no message opened. One for those that interrupt and another for the quiet ones,
+     * as Android does, so that a quiet one does not take the others to the bottom with it.
+     */
+    private fun groupOf(context: Context, notification: PushNotification): String? = when {
+        !groups -> null
+        notification.group != null -> notification.group
+        isQuiet(context, notification) -> QUIET
+        else -> LOOSE
+    }
+
+    private fun isQuiet(context: Context, notification: PushNotification): Boolean {
+        val channel = NotificationManagerCompat.from(context).getNotificationChannelCompat(channel(context, notification.channel)) ?: return false
+        return channel.importance < NotificationManagerCompat.IMPORTANCE_DEFAULT
+    }
+
+    /** Whether there are as many as Android itself would group, with the one of [tag], which may not be listed yet. */
+    private fun areMany(context: Context, group: String, tag: String): Boolean {
+        val system = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        val listed = try {
+            system.activeNotifications.filter { it.id == ID && it.notification.group == group }.mapNotNull { it.tag }
+        } catch (_: RuntimeException) {
+            // The system does not say what is on the screen.
+            return false
+        }
+        // Once there is a summary it follows the newest, however many are left.
+        return summaryTag(group) in listed || (listed + tag).toSet().size >= many
+    }
+
+    /** From how many on Android groups by itself: 4 in most versions, and 2 in the newest. */
+    internal val many: Int by lazy {
+        @SuppressLint("DiscouragedApi")
+        val own = Resources.getSystem().getIdentifier("config_autoGroupAtCount", "integer", "android")
+        val count = if (own == 0) 0 else try { Resources.getSystem().getInteger(own) } catch (_: Resources.NotFoundException) { 0 }
+        count.takeIf { it >= 2 } ?: if (Build.VERSION.SDK_INT >= 35) 2 else 4
     }
 
     /**
@@ -107,7 +151,7 @@ internal object NotificationDrawer {
             builder.setStyle(NotificationCompat.BigTextStyle().bigText(notification.body))
         }
         for (button in notification.buttons) builder.addAction(action(context, notification, button))
-        notification.group?.takeIf { groups }?.let { builder.setGroup(it).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setDeleteIntent(removed(context, notification.tag, it)) }
+        groupOf(context, notification)?.let { builder.setGroup(it).setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_CHILDREN).setDeleteIntent(removed(context, notification.tag, it)) }
         // 0 would show as "no number", which is also what Android does with none.
         notification.badge?.takeIf { it > 0 }?.let(builder::setNumber)
 
@@ -281,7 +325,9 @@ internal object NotificationDrawer {
     /** A button does not take its notification away, as a tap on the notification does. */
     fun dismiss(context: Context, notification: PushNotification) {
         NotificationManagerCompat.from(context).cancel(notification.tag, ID)
-        notification.group?.takeIf { groups }?.let { refreshSummary(context, it, gone = notification.tag) }
+        if (!groups) return
+        // Without a name, which of the two it was in may have changed with its channel since it was shown.
+        for (group in notification.group?.let(::listOf) ?: listOf(LOOSE, QUIET)) refreshSummary(context, group, gone = notification.tag)
     }
 
     /** The summary of a group shows the newest of what is left, and goes with the last one. [gone]: one that may still be listed. */

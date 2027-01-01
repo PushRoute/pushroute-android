@@ -138,7 +138,7 @@ The library's manifest is merged into the app's. It brings:
 | `android.permission.POST_NOTIFICATIONS` | Android 13 and later ask the person; see `requestPermission`. |
 | `<service pushroute.PushMessagingService>` | Receives the messages and the new tokens of Firebase. Not exported. |
 | `<activity pushroute.NotificationOpenActivity>` | What a tap on a notification opens. It shows nothing, and passes the tap on. Not exported. |
-| `<receiver pushroute.NotificationActionReceiver>` | What a button that opens nothing calls, a reply, and a notification of a group that is taken away, so that the summary shows another. Not exported. |
+| `<receiver pushroute.NotificationActionReceiver>` | What a button that opens nothing calls, a reply, and a notification that is taken away, so that the summary of its group shows another. Not exported. |
 | `<provider pushroute.PushMediaProvider>` | Lends the system the file of a moving picture, at `<application id>.pushroute.media`. Not exported: only whoever is given an address can read it. |
 | `<provider pushroute.ScreensProvider>` | Counts the screens of the app from the start of the process, for an app that calls `initialize` late. Not exported, and it holds no data. |
 | `<activity pushroute.PermissionActivity>` | Shows the system's question about notifications. Not exported. |
@@ -837,11 +837,16 @@ On Android the platform sends data only, and the SDK draws:
 | `color` | The accent: the circle behind the small icon, and on some versions the buttons. It wins over the one of the manifest. |
 | `buttons` | Up to 3: see [Taps, buttons and replies](#taps-buttons-and-replies). |
 | `androidChannel` | That channel, if the app has made it. If not, or with none, the channel of `pushroute.notification_channel` in the manifest, if the app has made it; or else the SDK's own (`pushroute_default`, importance default, no banner), which it makes when first needed. |
-| `group` | The notification group. Its summary has the title and the text of the newest notification on the screen, also after one was tapped or swiped away, and a tap on it opens that one and leaves the rest. On Android 6, which would show a group as its summary alone, each message is a notification of its own. |
+| `group` | The notification group. Its summary has the title and the text of the newest notification on the screen, also after one was tapped or swiped away, and a tap on it opens that one and leaves the rest. On Android 6, which would show a group as its summary alone, each message is a notification of its own. Without `group`: see below. |
 | `sound` | `default`; `none` for a notification that does not alert; a name is a sound in the app's `res/raw`, used on Android 7 and earlier. From Android 8 on the sound belongs to the channel. |
 | `badge` | The notification's number, which launchers that show numbers add up. 0 sets none. |
 | `collapseId` | The notification's tag: a later message with the same one replaces the earlier. Without it, the message id. |
 | `silent` | No notification: see above. |
+
+**Several with no `group`** go together too, when there are as many as Android would put together by itself: 4 in most versions, and 2 in the
+newest. Android's own group opens the app on a tap, with no message opened. The SDK's has a summary like the one of a `group`: it shows the
+newest, and a tap on it opens that one, counts that opening alone and leaves the rest. Those of a channel that makes no sound go in another
+group, as Android does. One alone has no summary. Notifications that the app or another library shows are never in it.
 
 A message that arrives twice is shown once (the SDK remembers the last 100 message ids), and one that
 Android hands over after its time to live is not shown. When the message asks for it, the SDK confirms the
