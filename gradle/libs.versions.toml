@@ -9,6 +9,7 @@ coroutines-test = "1.11.0"
 # 1.17 and later make every app compile against Android 16 with AGP 8.9.1 or later.
 androidx-core = "1.13.1"
 firebase-messaging = "25.0.2"
+play-review = "2.0.2"
 junit5 = "5.14.4"
 junit4 = "4.13.2"
 robolectric = "4.16"
@@ -20,6 +21,7 @@ coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", ve
 coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines-test" }
 androidx-core = { module = "androidx.core:core", version.ref = "androidx-core" }
 firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging" }
+play-review = { module = "com.google.android.play:review", version.ref = "play-review" }
 junit5 = { module = "org.junit.jupiter:junit-jupiter", version.ref = "junit5" }
 junit-launcher = { module = "org.junit.platform:junit-platform-launcher" }
 junit4 = { module = "junit:junit", version.ref = "junit4" }

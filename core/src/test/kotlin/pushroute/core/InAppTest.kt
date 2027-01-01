@@ -53,6 +53,15 @@ class FakeStage : InAppStage {
     override fun canAsk() = asks
     override fun ask() { asked++ }
     override fun open(url: String) { opened += url }
+    /** Of the store: whether it answers, and what it is told when its window goes. */
+    var hasStore = true
+    var reviews = 0
+    var closeReview: (() -> Unit)? = null
+    override fun askForReview(begins: () -> Boolean, ended: () -> Unit) {
+        if (!hasStore || !begins()) return ended()
+        reviews++
+        closeReview = ended
+    }
     override fun report(report: InAppReport) { reports += listOfNotNull(report.campaign, report.event, report.button).joinToString(" ") }
     override fun pressed(event: InAppButtonEvent) = onPressed(event)
     override fun allows(message: InAppMessage) = allowed(message)

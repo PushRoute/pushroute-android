@@ -13,7 +13,7 @@ account of your Firebase project loaded in the platform.
 ```kotlin
 // app/build.gradle.kts
 plugins { id("com.google.gms.google-services") }
-dependencies { implementation("dev.pushroute:pushroute-fcm:0.7.0") }
+dependencies { implementation("dev.pushroute:pushroute-fcm:0.8.0") }
 ```
 
 **2. Put `google-services.json`** of your Firebase project, for the app's package name, in the app module.
@@ -56,7 +56,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.pushroute:pushroute-fcm:0.7.0")
+    implementation("dev.pushroute:pushroute-fcm:0.8.0")
 }
 ```
 
@@ -74,7 +74,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'dev.pushroute:pushroute-fcm:0.7.0'
+    implementation 'dev.pushroute:pushroute-fcm:0.8.0'
 }
 ```
 
@@ -743,6 +743,20 @@ For each thing that happens one message shows, the most important; the others wa
 talks to the server anyway, once an hour at most, and only if the app has some. A message that a later platform describes in a way this version
 does not know is left out, and the others show.
 
+From 0.8.0 on, a message may be only the card of Google Play to review the app, with nothing to add in the app. The SDK asks Google Play for it
+when what you chose in the console happens; `message.asksForReview` says so in the display listener, and its texts are empty. For who reads
+`form`, it is a `CARD`. Google decides whether its card shows, and does not say it. Nothing waits for it, nor shows over it. The SDK asks once in 120
+days at most. Without Google Play on the phone nothing happens, and it is not counted. A button that asks for a review is a link to the page of the
+app in Google Play, with any version: Google does not allow a button to bring up its card.
+
+For this the SDK brings `com.google.android.play:review`, about 180 KB before R8. An app that does not want it takes it out, and then no message
+asks for a review:
+
+```kotlin
+// app/build.gradle.kts
+configurations.all { exclude(group = "com.google.android.play", module = "review") }
+```
+
 ### Erasing
 
 ```kotlin
@@ -1057,8 +1071,8 @@ next time the app starts or a message arrives. The others are deleted once decod
 
 | | Today | Limit, checked on each change |
 |---|---|---|
-| `core` jar | 277 KB | 288 KB |
-| `fcm` aar | 282 KB | 288 KB |
+| `core` jar | 283 KB | 288 KB |
+| `fcm` aar | 289 KB | 296 KB |
 
 Before R8 shrinks them, and without Firebase, which the app has for its push anyway. `scripts/sizes.sh` checks them after
 `./gradlew assembleRelease`; a change over a limit says so in its pull request and moves it here too.
@@ -1077,7 +1091,7 @@ contacts.
 | What | When | In the form |
 |---|---|---|
 | A random device id and secret, made by the SDK. Not the advertising id, not any hardware id. | Every call, and never to another address: a redirection is not followed. | Device or other IDs |
-| The name and the version of the SDK, as `pushroute-android/0.7.0` | Every call. | App info and performance, Other |
+| The name and the version of the SDK, as `pushroute-android/0.8.0` | Every call. | App info and performance, Other |
 | The Firebase push token | Registration: the first start, a change, and once a day at most. | Device or other IDs |
 | That it is Android, the language of the device (or the one the app set), the app's version name, whether notifications are allowed, and whether a screen of the app shows | Registration. | App info and performance, Other |
 | The time zone the phone is set to, as `America/Sao_Paulo`. It is a setting and not a place: the location is never read | Registration, and again when it changes. | App info and performance, Other |
@@ -1191,6 +1205,12 @@ And a message says some things that only one of them can do. What does nothing i
 | `sound` | A file of the app | From Android 8 on, the sound is the one of the channel |
 
 ## From an earlier version
+
+### 0.8.0
+
+Change the version: every call of 0.7.0 is there, and what it kept on the phone is still good. New: a message may be
+[the card of Google Play to review the app](#messages-inside-the-app), which whoever writes the messages turns on in the console. The SDK brings
+`com.google.android.play:review` for it.
 
 ### 0.7.0
 

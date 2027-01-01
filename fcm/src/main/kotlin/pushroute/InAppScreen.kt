@@ -26,6 +26,9 @@ internal object InAppScreen : InAppStage {
     /** The key of `data` of a silent message that says there is one to try. */
     const val REFRESH = "pushroute.inApp"
 
+    /** In milliseconds. */
+    private const val REVIEW_PATIENCE = 10 * 60_000L
+
     private val main = Handler(Looper.getMainLooper())
     @Volatile var display: InAppDisplayListener? = null
     val buttons = CopyOnWriteArrayList<InAppButtonListener>()
@@ -181,6 +184,21 @@ internal object InAppScreen : InAppStage {
     override fun ask() {
         val activity = front.get() ?: return
         Push.Notifications.requestPermission(activity) { center.changed() }
+    }
+
+    override fun askForReview(begins: () -> Boolean, ended: () -> Unit) {
+        val activity = front.get()?.takeUnless { it.isFinishing } ?: return ended()
+        var isOver = false
+        val over = {
+            if (!isOver) {
+                isOver = true
+                ended()
+                save()
+            }
+        }
+        // Google may say nothing if its screen was taken away: the messages do not stay behind it for ever.
+        main.postDelayed(over, REVIEW_PATIENCE)
+        StoreReview.ask(activity, { begins().also { if (it) main.post(::save) } }, over)
     }
 
     override fun open(url: String) {

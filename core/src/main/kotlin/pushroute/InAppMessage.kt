@@ -4,6 +4,7 @@ package pushroute
 public class InAppMessage internal constructor(
     public val id: String,
     public val form: Form,
+    /** Never empty, but when it [asksForReview]. */
     public val title: String,
     public val body: String,
     public val buttons: List<InAppButton>,
@@ -11,6 +12,11 @@ public class InAppMessage internal constructor(
     public val event: String?,
     /** Somebody tries it on this phone, from the console. */
     public val isTest: Boolean,
+    /**
+     * Nothing of ours shows: Google Play is asked for its card to review the app, and decides whether it does. Then there are no texts nor
+     * buttons, and [form] is [Form.CARD].
+     */
+    public val asksForReview: Boolean,
 ) {
     public enum class Form {
         /** At one edge of the screen: the app goes on behind it. */
