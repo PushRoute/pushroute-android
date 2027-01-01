@@ -140,7 +140,12 @@ public class PushEngine(
         val read = notes?.takeIf { it.appId == null || it.appId == appId }
         isAnotherApp = notes != null && read == null
         val last = secrets.read()
-        val saved = last.takeIf { read != null }
+        // At another address, as a build moved to another environment, that server has not heard of the device: it gets all again.
+        val moved = read != null && read.baseUrl != null && read.baseUrl != place && read.report != null
+        // An erase that the server of before has not heard is still for that one. Here the phone is another device.
+        val erased = moved && read!!.queue.any { it is Op.Erase }
+        if (erased && last != null) this.farewells.add(root(read!!.baseUrl!!, appId), read.appKey ?: appKey, read.deviceId, last)
+        val saved = last.takeIf { read != null && !erased }
         if (notes != null && isAnotherApp) {
             // Before its secret is written over. One its server never heard of has nothing there.
             if (last != null && notes.appId != null && notes.baseUrl != null && notes.appKey != null && (notes.report != null || notes.asked)) {
@@ -149,9 +154,7 @@ public class PushEngine(
             inApp?.forget()
         }
         if (read != null && saved != null) {
-            // Whether the registration is up to date is not known until the first look. At another address, as a
-            // build moved to another environment, that server has not heard of the device: it gets all again.
-            val moved = read.baseUrl != null && read.baseUrl != place && read.report != null
+            // Whether the registration is up to date is not known until the first look.
             state = MutableStateFlow((if (moved) everything(read) else read.copy(due = !read.blank)).copy(appId = appId, baseUrl = place, appKey = appKey))
             secret = saved
         } else {
@@ -177,6 +180,8 @@ public class PushEngine(
     public val groups: Set<String> get() = kept.wanted.groups
     public val userId: String? get() = kept.wanted.user
     public val optedIn: Boolean get() = kept.optedIn
+    /** The server of this app took this phone at least once, in this run or before: the app exists, and its key is right. */
+    public val isKnown: Boolean get() = kept.known
     /** As the app set it. Null: the language of the device. */
     public val language: String? get() = kept.language
 
@@ -352,7 +357,7 @@ public class PushEngine(
             Kept(
                 deviceId = old.deviceId, queue = listOf(Op.Erase(old.nextSeq)), nextSeq = old.nextSeq + 1,
                 report = old.report, reportedAt = old.reportedAt, blank = true, asked = old.asked,
-                appId = old.appId, baseUrl = old.baseUrl, appKey = old.appKey,
+                appId = old.appId, baseUrl = old.baseUrl, appKey = old.appKey, known = old.known,
             )
         }
         wake.trySend(Unit)
@@ -587,8 +592,9 @@ public class PushEngine(
             Outcome.GIVE_UP -> strikes = 0
             Outcome.HALT -> { halted = true; settled.value = Long.MAX_VALUE }
         }
-        // After the rest, and apart: that server may be gone, and nobody waits for it.
-        if (farewells.left.isNotEmpty() && parting?.isActive != true) {
+        // After the rest, and apart: that server may be gone, and nobody waits for it. Only once the server of this app has the
+        // phone: with a wrong app id or key, the device of before is the only one there is.
+        if (farewells.left.isNotEmpty() && (kept.report != null || kept.blank) && parting?.isActive != true) {
             partingWait = 30_000
             parting = after(0) { part() }
         }
@@ -824,7 +830,7 @@ public class PushEngine(
                     val confirmed = profile ?: old.confirmed
                     val reportedAt = if (open) now() else old.reportedAt
                     val timezoneRefusedAt = if (zoneRefused) now() else old.timezoneRefusedAt
-                    old.copy(confirmed = confirmed, report = said, reportedAt = reportedAt, due = old.saysOtherThan(device), timezoneRefusedAt = timezoneRefusedAt, waitUntil = 0)
+                    old.copy(confirmed = confirmed, report = said, reportedAt = reportedAt, due = old.saysOtherThan(device), timezoneRefusedAt = timezoneRefusedAt, waitUntil = 0, known = true)
                 }
                 refused = false
                 noticePerson()
@@ -1095,12 +1101,17 @@ public class PushEngine(
 
     private suspend fun persist() {
         noticePerson()
-        val current = kept.lasting
-        away {
-            inApp?.save()
-            if (current != written && stateFile.replaceText(current.toJson())) written = current
-        }
+        away(::write)
     }
+
+    private fun write() {
+        inApp?.save()
+        val current = kept.lasting
+        if (current != written && stateFile.replaceText(current.toJson())) written = current
+    }
+
+    /** Writes what no [sync] came to write. Only once the scope has ended, and before another reads the same files. Blocks. */
+    public fun close(): Unit = write()
 
     internal companion object {
         /** What the server answers to a change it will never take. */

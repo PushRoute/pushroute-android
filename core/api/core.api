@@ -466,6 +466,19 @@ public final class pushroute/core/Json$Malformed : java/lang/IllegalArgumentExce
 	public fun <init> (Ljava/lang/String;)V
 }
 
+public final class pushroute/core/KnownApp {
+	public static final field Companion Lpushroute/core/KnownApp$Companion;
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun getAppId ()Ljava/lang/String;
+	public final fun getAppKey ()Ljava/lang/String;
+	public final fun getBaseUrl ()Ljava/lang/String;
+}
+
+public final class pushroute/core/KnownApp$Companion {
+	public final fun of (Ljava/io/File;)Lpushroute/core/KnownApp;
+	public final fun refusal (Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+}
+
 public final class pushroute/core/LiveDebt : java/lang/Enum {
 	public static final field FOLLOW Lpushroute/core/LiveDebt;
 	public static final field LEAVE Lpushroute/core/LiveDebt;
@@ -577,6 +590,7 @@ public final class pushroute/core/PushEngine {
 	public static final field NOT_A_PROPERTY Ljava/lang/String;
 	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;Lpushroute/core/SecretStore;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;Lpushroute/core/SecretStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun close ()V
 	public final fun confirmed (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun erase ()V
 	public final fun event (Ljava/lang/String;Ljava/util/Map;)V
@@ -595,6 +609,7 @@ public final class pushroute/core/PushEngine {
 	public final fun getUserId ()Ljava/lang/String;
 	public final fun inApp (Lpushroute/core/InAppReport;)V
 	public final fun isAnotherApp ()Z
+	public final fun isKnown ()Z
 	public final fun joinGroup (Ljava/lang/String;)V
 	public final fun leaveGroup (Ljava/lang/String;)V
 	public final fun live (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;

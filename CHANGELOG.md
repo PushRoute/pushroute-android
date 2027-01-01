@@ -6,6 +6,21 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 
 ## 0.7.0 (not published yet)
 
+### Changed
+
+- **`Push.initialize` called again with another app id, key or address goes on with it**, once its server says that it has that app. It was
+  ignored, with a warning, until the app started again, so **an app whose code and manifest disagree changes of app with this version**: see
+  that both say the same before updating. If that server refuses the app id or the key, or does not answer, the phone goes on being of the app it was
+  of, with its tags, groups and person, and the log says why; the same holds for a new build that names another app. What is asked for
+  meanwhile waits for the answer, 10 seconds at most. Another app id is a new device with nothing of the last one, which is erased from the
+  app it was of once the new one has registered the phone. It is said again for up to 30 days to a server that does not answer, and neither the
+  rest nor `Push.eraseData()` waits for it. The app given in code then wins over the one of the manifest also when a message or a tap
+  starts the app, until the manifest changes. A wrapper whose options name another app than the manifest now gets the one of the options.
+- What happened with a message inside the app says how many seconds ago it was when it waited for a connection, as an opening and an
+  outcome do.
+- A tap on a notification with `androidOngoing` does not take it away. One of its buttons does.
+- The summary of a group has the visibility, the small icon and the rule about the watch of its newest notification.
+
 ### Added
 
 - **Live activities**: a notification that the backend starts, updates and ends, also with the app closed, as a match or an order on its
@@ -23,11 +38,6 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 - **Widgets that the backend has drawn again**: a message with `refreshWidgets` asks the widgets of the app to update, those of Glance too.
   There is no call for it. The SDK tells the platform whether there is a widget on the home screen. Such a message does not go to the silent
   listeners. A wrapper has nothing to pass on.
-- **Incoming calls**, in a library of its own, `dev.pushroute:pushroute-calls`: your backend makes the phone ring with the call
-  notification of the system, also with the app closed. `PushCalls.start` with a `PushCallsListener`, `PushCalls.ended`, `answer`, `decline`,
-  `isRinging`, `callOf`, `canUseFullScreen` and `openFullScreenSettings`, and `PushCall`. An app that does not add it gets neither its code
-  nor the permission `USE_FULL_SCREEN_INTENT`. The platform does not offer them yet. A wrapper passes on `onAnswered`, `onEnded` and
-  `PushCall.toMap()`, starts it in `Application.onCreate`, and keeps it in a package of its own.
 - **A carousel of pictures**: a message with `carousel` shows 2 to 5 pictures, each with its title and its link, that a person goes through
   without opening the app. `ClickEvent.picture` says which one was tapped and `PushNotification.carousel` has them all, as `PushPicture`.
   A wrapper passes on `picture`.
@@ -50,17 +60,6 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
   `createChannelGroup(context, id, name, description?)` and `deleteChannelGroup(context, id)`. A `PushChannel(id, name)` has
   `description`, `importance` (`PushImportance`: `NONE`, `MIN`, `LOW`, `DEFAULT`, `HIGH`), `group`, `sound`, `vibrates`, `vibration`,
   `light`, `badge`, `visibility` and `bypassDnd`. A wrapper has to pass on these four calls: iOS has no channels.
-
-### Changed
-
-- `Push.initialize` called again with another app id, key or address goes on with it at once, as on iOS. It was ignored, with a warning,
-  until the app started again. Another app id is a new device with nothing of the last one, which is erased from the app it was
-  of. It is said again for up to 30 days to a server that does not answer, and neither the rest nor `Push.eraseData()` waits for it. The app given in code wins over the one of the manifest also when a message or a tap starts the app, until the manifest
-  changes. A wrapper whose options name another app than the manifest now gets the one of the options.
-- What happened with a message inside the app says how many seconds ago it was when it waited for a connection, as an opening and an
-  outcome do.
-- A tap on a notification with `androidOngoing` does not take it away. One of its buttons does.
-- The summary of a group has the visibility, the small icon and the rule about the watch of its newest notification.
 
 ### Fixed
 

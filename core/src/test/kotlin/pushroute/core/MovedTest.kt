@@ -123,6 +123,59 @@ class MovedTest {
         assertEquals(emptyList<String>(), server.calls)
     }
 
+    @Test fun `a wrong app id or key leaves the device of the app before`() = runTest {
+        val first = settled()
+        val farewells = MemorySecrets()
+        val nobody = engine(farewells = farewells, app = "app_2")
+        nobody.refresh()
+        runCurrent()
+        assertFalse(nobody.isKnown)
+        assertEquals(setOf(first.deviceId), server.devices.keys)
+        // Nor in the next start, until the server of the new one takes the phone.
+        val app2 = FakeServer(app = "app_2", key = "pk_other")
+        engine(both(app2), app = "app_2", farewells = farewells).refresh()
+        runCurrent()
+        assertEquals(setOf(first.deviceId), server.devices.keys)
+        app2.key = "pk_test"
+        val right = engine(both(app2), app = "app_2", farewells = farewells)
+        right.refresh()
+        runCurrent()
+        assertTrue(right.isKnown)
+        assertEquals(emptySet<String>(), server.devices.keys)
+        assertEquals(setOf(right.deviceId), app2.devices.keys)
+    }
+
+    @Test fun `an erase that did not leave goes to the address that had the device, and nothing follows it to the next`() = runTest {
+        val first = settled()
+        val device = first.deviceId
+        server.offline = true
+        first.erase()
+        // Not even written: the app says another address at once.
+        first.close()
+        server.offline = false
+        val farewells = MemorySecrets()
+        val moved = engine({ if (it.url.startsWith(otherHost)) toOther.send(it) else server.send(it) }, otherHost, farewells = farewells)
+        moved.refresh()
+        runCurrent()
+        assertNotEquals(device, moved.deviceId)
+        assertEquals(emptySet<String>(), server.devices.keys)
+        assertEquals(emptySet<String>(), other.devices.keys)
+        assertEquals("", farewells.secret)
+    }
+
+    @Test fun `a server says whether it has an app, and nothing stays there`() {
+        assertEquals("", KnownApp.refusal(server, FakeServer.HOST + "/", "app_1", "pk_test"))
+        assertTrue("key" in KnownApp.refusal(server, FakeServer.HOST, "app_1", "pk_other")!!)
+        assertTrue("id" in KnownApp.refusal(server, FakeServer.HOST, "app_2", "pk_test")!!)
+        assertEquals(emptySet<String>(), server.devices.keys)
+        // Any other answer is not the platform's word.
+        for (answer in listOf(HttpAnswer(200, "<html>"), HttpAnswer(404, "<html>"), HttpAnswer(401, ""), HttpAnswer(503, ""))) {
+            assertEquals(null, KnownApp.refusal({ answer }, FakeServer.HOST, "app_1", "pk_test"))
+        }
+        server.offline = true
+        assertEquals(null, KnownApp.refusal(server, FakeServer.HOST, "app_1", "pk_test"))
+    }
+
     @Test fun `a server that does not answer is asked less and less, and not for ever`() = runTest {
         settled()
         val farewells = MemorySecrets()

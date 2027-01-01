@@ -79,6 +79,13 @@ class LiveServerTest {
         }
     }
 
+    @Test fun `it says whether it has an app with that key`() {
+        val transport = UrlConnectionTransport()
+        assertEquals("", KnownApp.refusal(transport, server, appId, appKey))
+        assertEquals("the server refused the app key", KnownApp.refusal(transport, server, appId, appKey + "x"))
+        assertEquals("the server knows no app with this id", KnownApp.refusal(transport, server, appId + "x", appKey))
+    }
+
     @Test fun `registers with its token, and changes every kind of thing`() {
         val phone = Phone()
         assertTrue(phone.synced())

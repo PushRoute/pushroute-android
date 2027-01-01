@@ -233,6 +233,8 @@ internal data class Kept(
     val appKey: String? = null,
     /** How many times the server had to be introduced to this device again: it then has nothing of what was told it before. */
     val registration: Long = 0,
+    /** The server of that app took this phone at least once. */
+    val known: Boolean = false,
 ) {
     /** Only what goes to the file. */
     val lasting: Kept get() = copy(sending = 0, due = false, refused = emptySet())
@@ -264,7 +266,7 @@ internal data class Kept(
             "reportedAt" to reportedAt, "blank" to blank, "lastOpened" to lastOpened, "lastOpenedAt" to lastOpenedAt,
             // What follows is not known to 0.2.0, which leaves it out.
             "timezoneRefusedAt" to timezoneRefusedAt, "waitUntil" to waitUntil, "removedAt" to removedAt, "waitingUser" to waitingUser,
-            "appId" to appId, "baseUrl" to baseUrl, "appKey" to appKey, "asked" to asked, "registration" to registration,
+            "appId" to appId, "baseUrl" to baseUrl, "appKey" to appKey, "asked" to asked, "registration" to registration, "known" to known,
         ),
     )
 
@@ -309,6 +311,8 @@ internal data class Kept(
                 appId = all.string("appId"),
                 baseUrl = all.string("baseUrl"), appKey = all.string("appKey"),
                 registration = all.long("registration") ?: 0,
+                // Notes of 0.6.0 do not say it. Only what an app had is erased.
+                known = all["known"] == true || all["report"] != null || all["blank"] == true,
             )
         }
     }

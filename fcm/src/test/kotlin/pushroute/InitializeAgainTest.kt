@@ -5,6 +5,7 @@ import android.os.Bundle
 import java.io.File
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -14,6 +15,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows
 import pushroute.core.HttpAnswer
+import pushroute.core.HttpRequest
 import pushroute.core.HttpTransport
 
 /** A second initialize with the same app changes only who opens the links; with another app, the SDK goes on with that one. */
@@ -56,7 +58,7 @@ class InitializeAgainTest {
     @Test fun `another tokenOnlyWhenAllowed says that it is ignored in this run`() {
         Push.start(app, testConfig, RecordingTransport(), FakePlatform(), PushOptions(tokenOnlyWhenAllowed = true, opensLinks = false))
         assertEquals(listOf("initialize was called again with other options: ignored in this run"), warnings())
-        assertEquals(false, Push.runtime!!.options.tokenOnlyWhenAllowed)
+        assertEquals(false, Push.runtime!!.setup.options.tokenOnlyWhenAllowed)
         assertEquals(false, Push.runtime!!.opensLinks)
     }
 
@@ -66,8 +68,11 @@ class InitializeAgainTest {
             calls += request.method + " " + request.url
             headers += request.headers
         }
-        HttpAnswer(200, "null")
+        if (isQuestion(request)) HttpAnswer(404, """{"code":"unknown_device"}""") else HttpAnswer(200, "null")
     }
+
+    /** Whether the server has the app, as a device that it never saw. */
+    private fun isQuestion(request: HttpRequest) = request.method == "GET" && request.url.endsWith("/device")
 
     private fun registered(transport: RecordingTransport) = eventually("the first registers") { "PUT device" in transport.calls && Push.state.value.isRegistered }
 
@@ -85,9 +90,9 @@ class InitializeAgainTest {
         Push.start(app, Config("app_2", "pk_2", "https://push.test"), other(calls, headers), FakePlatform())
         eventually("the first device is erased") { synchronized(calls) { "DELETE https://push.test/v1/apps/app_1/device" in calls } }
 
-        assertEquals("PUT https://push.test/v1/apps/app_2/device", calls.first())
+        assertEquals(listOf("GET", "PUT").map { "$it https://push.test/v1/apps/app_2/device" }, calls.take(2))
         assertNotEquals(device, Push.deviceId)
-        assertEquals(emptyMap<String, TagValue>(), Push.User.tags)
+        eventually("nothing is left of it") { Push.User.tags.isEmpty() }
         val farewell = headers[calls.indexOf("DELETE https://push.test/v1/apps/app_1/device")]
         assertEquals(listOf(device, "pk_test"), listOf(farewell["X-Device-Id"], farewell["X-App-Key"]))
         assertEquals("pk_2", headers.first()["X-App-Key"])
@@ -185,15 +190,181 @@ class InitializeAgainTest {
         val given = Config("app_2", "pk_2", "https://push.test")
         Push.start(app, given, RecordingTransport(), FakePlatform())
         eventually("it has read its files") { Push.deviceId != null }
-        assertEquals(given, ManifestConfig.read(app)!!.first)
+        assertEquals(given, ManifestConfig.lastOf(app))
         // The manifest does not take the app away from what its code said.
         assertTrue(Push.initialize(app))
         assertEquals(given, Push.runtime!!.config)
 
         manifest(*entries("app_new"))
-        assertEquals("app_new", ManifestConfig.read(app)!!.first.appId)
+        assertEquals("app_new", ManifestConfig.lastOf(app)!!.appId)
         manifest(*entries("app_m"))
         ManifestConfig.choose(app, Config("app_m", "pk", "https://push.test"))
-        assertEquals("app_m", ManifestConfig.read(app)!!.first.appId)
+        assertEquals("app_m", ManifestConfig.lastOf(app)!!.appId)
+    }
+
+    // What 0.6.0 leaves: it ignored a second app id, key or address, with a warning.
+
+    /** The platform, with some apps and their keys. */
+    private class Platform(vararg val apps: Pair<String, String>) : HttpTransport {
+        val calls = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val bodies = java.util.concurrent.CopyOnWriteArrayList<String>()
+        @Volatile var offline = false
+        override fun send(request: HttpRequest): HttpAnswer {
+            if (offline) throw java.io.IOException("no connection")
+            val (app, path) = request.url.substringAfter("/v1/apps/").split("/", limit = 2)
+            calls += "${request.method} $app/$path"
+            bodies += request.body.orEmpty()
+            val key = apps.toMap()[app] ?: return HttpAnswer(404, """{"code":"unknown_app"}""")
+            if (request.headers["X-App-Key"] != key) return HttpAnswer(401, """{"code":"bad_app_key"}""")
+            return if (request.method == "GET" && path == "device") HttpAnswer(404, """{"code":"unknown_device"}""") else HttpAnswer(200, "null")
+        }
+        fun of(app: String) = calls.filter { " $app/" in it }
+    }
+
+    private val real = Config("app_1", "pk_test", "https://push.test")
+    private lateinit var device: String
+
+    /** The app of the manifest, which has worked for months with a tag, a group and a person. */
+    /** The process ends, with all that it was writing written. */
+    private fun ends() {
+        val last = Push.runtime ?: return
+        Push.shutdown()
+        kotlinx.coroutines.runBlocking { last.scope.coroutineContext[kotlinx.coroutines.Job]!!.join() }
+        last.engine?.close()
+    }
+
+    private fun worked() {
+        ends()
+        File(app.noBackupFilesDir, "pushroute").deleteRecursively()
+        manifest("pushroute.app_id" to real.appId, "pushroute.app_key" to real.appKey, "pushroute.base_url" to real.baseUrl)
+        val platform = Platform("app_1" to "pk_test")
+        Push.start(app, real, platform, FakePlatform(), opensLinks = null)
+        Push.User.addTag("plan", "pro")
+        Push.User.joinGroup("offers")
+        Push.login("user-1", "proof")
+        eventually("it is all there") { Push.state.value.let { it.isRegistered && it.pendingChanges == 0 && it.login == LoginStatus.LOGGED_IN } }
+        device = Push.deviceId!!
+        ends()
+        val state = File(app.noBackupFilesDir, "pushroute/state.json")
+        state.writeText(state.readText().replace(""","appKey":"pk_test"""", "").replace(""","known":true""", ""))
+        assertFalse("appKey" in state.readText() || "known" in state.readText())
+    }
+
+    private fun asItWas() {
+        eventually("it is the one of before") { Push.runtime!!.config == real && Push.state.value.isRegistered }
+        assertEquals(device, Push.deviceId)
+        assertEquals(mapOf("plan" to TagValue.Text("pro")), Push.User.tags)
+        assertEquals(setOf("offers"), Push.User.groups)
+        assertEquals("user-1", Push.User.id)
+    }
+
+    /** As React Native and Flutter do it: the SDK starts from the manifest, and the code of the app comes later. Or it comes first. */
+    private fun starts(platform: Platform, given: Config, manifestFirst: Boolean) {
+        ends()
+        if (manifestFirst) {
+            Push.start(app, real, platform, FakePlatform(), opensLinks = null)
+            eventually("it has read its files") { Push.deviceId != null }
+        }
+        Push.start(app, given, platform, FakePlatform())
+    }
+
+    private val both = listOf(true, false)
+
+    @Test fun `after 0_6_0, a second app that exists takes the phone`() = both.forEach { manifestFirst ->
+        worked()
+        val platform = Platform("app_1" to "pk_test", "app_2" to "pk_2")
+        starts(platform, Config("app_2", "pk_2", "https://push.test"), manifestFirst)
+        Push.login("user-2", "proof-2")
+        eventually("the first is told") { "DELETE app_1/device" in platform.calls }
+        assertTrue(platform.calls.indexOf("PUT app_2/device") in 0 until platform.calls.indexOf("DELETE app_1/device"))
+        assertNotEquals(device, Push.deviceId)
+        eventually("the person is of the second") { Push.User.id == "user-2" }
+        assertFalse("PUT app_1/device/user" in platform.calls)
+        assertEquals("app_2", ManifestConfig.lastOf(app)!!.appId)
+        ManifestConfig.forget(app)
+    }
+
+    @Test fun `after 0_6_0, a second app that nobody has leaves the phone as it was`() = both.forEach { manifestFirst ->
+        worked()
+        val platform = Platform("app_1" to "pk_test")
+        starts(platform, Config("app_2", "pk_2", "https://push.test"), manifestFirst)
+        // What the app asks for while the server is asked, as at each start.
+        Push.User.addTag("level", 7)
+        eventually("the tag goes to the one of before") { "PATCH app_1/device/tags" in platform.calls }
+        assertEquals(device, Push.deviceId)
+        assertEquals("user-1", Push.User.id)
+        assertEquals(setOf("plan", "level"), Push.User.tags.keys)
+        assertFalse("DELETE app_1/device" in platform.calls)
+        assertEquals(listOf("GET app_2/device"), platform.of("app_2"))
+        assertTrue(synchronized(lines) { lines.any { "knows no app with this id" in it && "app_2" in it } })
+        // A message starts the app with the one that is good.
+        assertEquals(real, ManifestConfig.lastOf(app))
+        // The same again asks nobody.
+        Push.start(app, Config("app_2", "pk_2", "https://push.test/"), platform, FakePlatform())
+        Thread.sleep(100)
+        assertEquals(1, platform.of("app_2").size)
+    }
+
+    @Test fun `after 0_6_0, a wrong key leaves the one that works`() = both.forEach { manifestFirst ->
+        worked()
+        val platform = Platform("app_1" to "pk_test")
+        starts(platform, real.copy(appKey = "pk_wrong"), manifestFirst)
+        eventually("the log says it") { synchronized(lines) { lines.any { "refused the app key" in it } } }
+        asItWas()
+        Push.User.addTag("plan", "max")
+        eventually("it still talks to its server") { "PATCH app_1/device/tags" in platform.calls }
+        assertEquals(real, ManifestConfig.lastOf(app))
+        synchronized(lines) { lines.clear() }
+    }
+
+    @Test fun `after 0_6_0, with no connection the phone stays where it is, and moves when there is one`() = both.forEach { manifestFirst ->
+        worked()
+        val platform = Platform("app_1" to "pk_test", "app_2" to "pk_2").apply { offline = true }
+        val given = Config("app_2", "pk_2", "https://push.test")
+        starts(platform, given, manifestFirst)
+        Push.User.joinGroup("news")
+        eventually("it goes on") { "news" in Push.User.groups }
+        assertEquals(device, Push.deviceId)
+        assertEquals("user-1", Push.User.id)
+        assertEquals(real, ManifestConfig.lastOf(app))
+
+        platform.offline = false
+        Push.start(app, given, platform, FakePlatform())
+        eventually("it is of the second") { Push.runtime!!.config == given && Push.state.value.isRegistered }
+        assertNotEquals(device, Push.deviceId)
+        eventually("the first is told") { "DELETE app_1/device" in platform.calls }
+        ManifestConfig.forget(app)
+    }
+
+    @Test fun `an erase just before, or while the other server is asked, is not lost`() {
+        // Another key that is good: the same device, so nothing else would erase it.
+        for (isBefore in both) {
+            worked()
+            val platform = Platform("app_1" to "pk_new")
+            Push.start(app, real, Platform("app_1" to "pk_test").apply { offline = true }, FakePlatform(), opensLinks = null)
+            eventually("it has read its files") { Push.deviceId != null }
+            if (isBefore) Push.eraseData()
+            Push.start(app, real.copy(appKey = "pk_new"), platform, FakePlatform())
+            if (!isBefore) Push.eraseData()
+            eventually("it is erased") { "DELETE app_1/device" in platform.calls }
+            eventually("nothing is left") { Push.User.id == null && Push.User.tags.isEmpty() && Push.state.value.pendingChanges == 0 }
+            ManifestConfig.forget(app)
+        }
+    }
+
+    @Test fun `an app that no server ever took the phone for is not kept`() {
+        Push.shutdown()
+        manifest("pushroute.app_id" to "app_1", "pushroute.app_key" to "pk_test", "pushroute.base_url" to "https://push.test")
+        File(app.noBackupFilesDir, "pushroute").deleteRecursively()
+        val platform = Platform("app_1" to "pk_test")
+        Push.start(app, Config("app_2", "pk_2", "https://push.test"), platform, FakePlatform())
+        eventually("it is refused") { "PUT app_2/device" in platform.calls && ManifestConfig.lastOf(app) == real }
+    }
+
+    @Test fun `a slash at the end is not another address`() {
+        Push.start(app, testConfig.copy(baseUrl = testConfig.baseUrl + "/"), RecordingTransport(), FakePlatform(), PushOptions(opensLinks = true))
+        val now = Push.runtime
+        Push.start(app, testConfig, RecordingTransport(), FakePlatform(), PushOptions(opensLinks = true))
+        assertTrue(now === Push.runtime)
     }
 }

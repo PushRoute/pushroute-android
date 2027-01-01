@@ -218,7 +218,6 @@ The same goes for a sound in `res/raw`.
 |---|---|---|
 | `core` | The logic, as plain Kotlin for the JVM: the calls to the server, the state on the device, the queue of changes, the payload. No Android, no Firebase. | `kotlinx-coroutines-core` |
 | `fcm` | The `Push` object, the Firebase service, the notifications, the permission. An Android library, minSdk 23. | `core`, `androidx.core`, `firebase-messaging` |
-| `calls` | Incoming calls, and the permission that only an app with calls may have: see [Incoming calls](#incoming-calls). An Android library, minSdk 23. | `fcm`, `androidx.core` |
 | `example` | A small app. Not in the default build: see [example/README.md](../example/README.md). | `fcm` |
 
 No JSON or HTTP library comes with the SDK: it reads and writes its own JSON and calls the server with the
@@ -249,11 +248,19 @@ changes nothing until the app starts again, but for `opensLinks` (see [Links](#l
 `tokenOnlyWhenAllowed`, the log says so with a warning. An app that calls it later, for example once the person agreed, may do it with a screen showing: the SDK counts the
 screens from the start of the process.
 
-A call with another app id, key or address goes on with those at once, as a menu of the developers that changes the environment
-needs, and as on iOS. At another address, or with another key, it is the same device with all it had. Another app id starts from
-nothing: a new device, with no tags, no groups and nobody logged in, so call `login` again. The device of the app before is erased from its
-server. If that server does not answer, the SDK asks it again, each time later, for 30 days, and nothing else waits for it. If the manifest names an app too, the one given in code goes on winning in the next
-starts, until the manifest changes.
+A call with another app id, key or address, as from a menu of the developers that changes the environment, asks that server first:
+
+- **It has that app**: the SDK goes on with it. At another address, or with another key, it is the same device with all it had. Another app
+  id starts from nothing: a new device, with no tags, no groups and nobody logged in, so call `login` again. The device of the app before is
+  erased from its server once the new one has registered the phone. If that server does not answer, the SDK asks it again, each time later, for
+  30 days, and nothing else waits for it. If the manifest names an app too, the one given in code goes on winning in the next starts, until
+  the manifest changes.
+- **It refuses the app id or the key**: the phone goes on being of the app it was of, with its tags, its groups and its person, and the
+  log says why, as an error.
+- **It does not answer**: the same, with a warning. The next call, or the next start, asks it again.
+
+What the app asks for meanwhile waits for that answer, 10 seconds at most, and goes to the app that the phone ends up being of. `eraseData`
+does not wait. A phone that was never of an app goes straight to the one of the last call.
 
 An app with more than one process calls it only in the main one: both would use the same files, and each would undo what the
 other keeps. From Android 9 the log warns of it. An app with a part that runs before the phone is unlocked for the first time
@@ -707,39 +714,6 @@ Push.Activities.setDrawer { context, activity, builder ->
 A notification with views of your own shows, but Android does not raise it. After the phone starts again an activity
 comes back with its next change.
 
-### Incoming calls
-
-Only for an app where people call each other. Your backend makes the phone of one person ring, with the call notification of the
-system, also with the app closed. **The platform does not offer it yet.** It is a library of its own, so that an app without calls does not get
-the permission that it brings:
-
-```groovy
-dependencies { implementation 'dev.pushroute:pushroute-calls:<the version of pushroute-fcm>' }
-```
-
-```kotlin
-// In Application.onCreate, after Push.initialize
-PushCalls.start(this, object : PushCallsListener {
-    override fun onAnswered(activity: Activity, call: PushCall) {
-        activity.startActivity(Intent(activity, RoomActivity::class.java).putExtra("room", call.data["room"]))
-    }
-    override fun onEnded(call: PushCall, reason: PushCallEnd) { Backend.callEnded(call.id, reason.name) }
-})
-```
-
-- It rings with the ringtone of the phone until somebody answers or declines, your backend ends it, or its time is over. It shows who
-  calls, with their picture if it comes within a second and a half.
-- **The whole screen of a locked phone** takes the permission `USE_FULL_SCREEN_INTENT`. From Android 14 Google Play gives it only to apps
-  whose core is calls or alarms: you declare it in Play Console, under App content. Without it the call shows at the top of the screen with its
-  buttons. `PushCalls.canUseFullScreen` says it, and `PushCalls.openFullScreenSettings` opens the page where the person allows it.
-- To take the permission out, and have only the notification: `<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"
-  tools:node="remove" />` in your manifest. It has to be tried on your phones: Android asks for one or the other to show a call.
-- After `onAnswered` the call is yours: its sound, its connection and its foreground service. For a locked phone, your screen needs
-  `android:showWhenLocked="true"`.
-- For a screen of yours while it rings, give its class to `PushCalls.start`. It uses `PushCalls.callOf(intent)`, `answer` and `decline`.
-- `PushCalls.ended(id)` when your own connection says that it is over.
-- It needs the permission of notifications: a phone without it is not called.
-
 ### Messages inside the app
 
 Banners, cards and full screens that are written in the console of the platform, for who is using the app, also without
@@ -1012,7 +986,9 @@ the system keeps for conversations. There is nothing to do in the app.
 - A button with `"reply": true` answers there, and what was written stays under the messages.
 - `image` and `androidLines` do not show. The photo of the person does.
 - On Android 11 and later the SDK makes a shortcut of the app for each conversation, which the system asks for. It has the name and the photo, may show
-  in the menu of the app's icon, and opens `url`. `Push.logout()` and `Push.eraseData()` take them all away, and no other shortcut of the app.
+  in the menu of the app's icon, and opens `url`. They all go when the person logs out, when another one
+  logs in and with `Push.eraseData()`. They take no place from the shortcuts of the app: with no room left, the newest conversation takes the place of the
+  oldest one, and a message with none shows without a shortcut, among the other notifications.
 - It makes no bubbles.
 
 ### Before the first unlock
@@ -1081,9 +1057,8 @@ next time the app starts or a message arrives. The others are deleted once decod
 
 | | Today | Limit, checked on each change |
 |---|---|---|
-| `core` jar | 272 KB | 288 KB |
-| `fcm` aar | 271 KB | 288 KB |
-| `calls` aar, only in an app that adds it | 60 KB | 64 KB |
+| `core` jar | 277 KB | 288 KB |
+| `fcm` aar | 282 KB | 288 KB |
 
 Before R8 shrinks them, and without Firebase, which the app has for its push anyway. `scripts/sizes.sh` checks them after
 `./gradlew assembleRelease`; a change over a limit says so in its pull request and moves it here too.
@@ -1115,7 +1090,6 @@ contacts.
 | An outcome: its name, its value, its id and the id of the last message opened | `trackOutcome`, if the app calls it. | App activity, Other actions; Purchase history if that is what the app tells |
 | An event: its name, its properties and a random id | `track`, if the app calls it. | App activity, Other actions; and whatever the app puts in the properties |
 | How many seconds ago an opening, an outcome, an event or something with a message inside the app happened, measured by the phone since then, not its date and time | When one waited for a connection. | App activity |
-| That the app takes calls, and the id of a call that rings, to ask whether it is over | Only with `pushroute-calls`: once a day, and when one arrives. | App activity, App interactions |
 | That a message inside the app was shown or closed, and the id of the button pressed | Once for each. | App activity, App interactions |
 | That this device asks for a code for a test device, and nothing more | `testDeviceCode`, if the app calls it, only in a debuggable build. | Not in an app of the store |
 
@@ -1141,7 +1115,6 @@ phone does not bring this phone's identity:
 - `live.json`: the types of live activities the app follows, and up to 50 activities with the last thing the backend said of each. One for a
   person also has their user id, and goes from the screen when they leave.
 - `widgets`: whether the platform was told that there is a widget, of which device, and until when that is good.
-- `calls`: only with `pushroute-calls`: for which device the platform was told that this phone takes calls, and when.
 - `inapp.json`: the messages inside the app that are for this device, and how many times and when each was shown. Their
   pictures are in the cache, for 30 days.
 - `secret`: the device secret, 32 random bytes that prove to the platform which installation calls. It is
@@ -1155,12 +1128,12 @@ phone does not bring this phone's identity:
 - `clicks`: up to 10 taps and replies that no listener has had yet, for a week. Encrypted under the same key, and not
   written at all where the keystore fails.
 - `farewells`: only while the server of another app that this one was before has still to erase the device: its address, public key,
-  id and secret, and since when, encrypted as `secret` is. After 30 days without an answer it goes, the next time that the app runs.
-- `chosen-app`: only when `Push.initialize` got another app than the manifest names: the id, the public key and the address of both.
+  id and secret, and since when, encrypted as `secret` is. It is told only once the new app has registered the phone. After 30 days without an answer it goes, the next time that the app runs.
+- `chosen-app`: only when `Push.initialize` got another app than the manifest names, and its server did not refuse it: the id, the public key and the address of both.
 - `own-links`: an empty file, there while the last `opensLinks` that the app gave is false.
 
 And in `cacheDir/pushroute/`, the moving pictures and the carousels of the notifications on the screen. The system keeps a shortcut for each
-conversation, with the name and the photo of who writes, until `Push.logout()` or `Push.eraseData()`.
+conversation, with the name and the photo of who writes, until the person logs out, another one logs in or `Push.eraseData()`.
 
 The platform keeps only a hash of the secret.
 
@@ -1200,7 +1173,6 @@ The same calls do the same on both, but for this:
 | Silent messages | To `onSilent`, without `collapseId` | To `addSilentListener` |
 | Live activities | `Push.LiveActivities`, or `Push.Activities`; a widget of the app draws them | `Push.Activities`, from 0.7.0 on; the SDK draws them, or the app with `setDrawer` |
 | Widgets drawn again | The app adds `.pushHandler` to them; before iOS 26 the message wakes the app | The message wakes the app: nothing to add |
-| Incoming calls | `PushrouteCalls`, with the screen of CallKit; the SDK asks the platform whether a call is over | `pushroute-calls`, with the call notification of the system; a push says that a call is over |
 | A carousel | An extension of the app shows it, from the SDK | The SDK shows it: nothing to add |
 | `setBadge` | Sets the number on the icon | Does nothing and answers false: the launcher counts the notifications on the screen |
 | What is read back right after `initialize` | What the last launch left | Nothing for a moment, while the files are read |
@@ -1222,16 +1194,21 @@ And a message says some things that only one of them can do. What does nothing i
 
 ### 0.7.0
 
-Change the version: every call of 0.6.0 is the same, and what it kept on the phone is still good. New:
+**First, see that the code and the manifest name the same app.** 0.6.0 took the first app id, key and address that it got in each start, and
+ignored the others with a warning in the log. An app whose manifest is right and whose JavaScript, Dart or Kotlin names another app, or
+another key, worked all the same. Now what the code says wins, once its server says that it has that app: **if it exists, the phones move to it, as
+new devices**, and leave the other. If its server refuses it, or does not answer, the phone goes on as it was and the log says so. Look in the log of
+0.6.0 for "initialize was called again with another app id, key or address", and correct that before you update. More in
+[Setting up](#setting-up).
+
+The rest is the same: every call of 0.6.0 is there, and what it kept on the phone is still good. New:
 
 - `Push.Activities`: [live activities](#live-activities).
 - More looks of a notification, that the message says: see [What a notification looks like](#what-a-notification-looks-like).
 - Messages with `androidDirectBoot` show [before the first unlock](#before-the-first-unlock).
 - Texts of the app by their key: see [Texts that the app has](#texts-that-the-app-has).
 - `Push.Notifications.createChannel` and the calls next to it: see [Channels](#channels).
-- `Push.initialize` with another app id, key or address goes on with it at once, where it was ignored until the next start.
 - The backend can have [the widgets](#widgets) of the app drawn again.
-- [Incoming calls](#incoming-calls), in a library of its own.
 - [A carousel of pictures](#a-carousel-of-pictures) and [messages of a chat](#messages-of-a-chat).
 
 Every change is in [CHANGELOG.md](../CHANGELOG.md).

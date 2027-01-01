@@ -25,6 +25,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -35,6 +36,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import pushroute.core.HttpTransport
 import pushroute.core.InAppStore
 import pushroute.core.Inbox
+import pushroute.core.KnownApp
 import pushroute.core.Platform
 import pushroute.core.PushEngine
 import pushroute.core.ServerClock
@@ -84,9 +86,11 @@ public object Push {
      * the app with no screen. It does no work on the calling thread. A second call with the same
      * changes nothing, but for [PushOptions.opensLinks].
      *
-     * With another [appId], [appKey] or [baseUrl], as from a menu that changes the environment, the SDK goes on with those from
-     * that call. Another [appId] starts from nothing: a new device with no tags, no groups and nobody logged in, while the
-     * device of the app before is erased from its server, with no connection as soon as there is one.
+     * With another [appId], [appKey] or [baseUrl], as from a menu that changes the environment, the SDK asks that server first, and
+     * goes on with those once it says that it has that app. What is asked for meanwhile waits for the answer, ten seconds at most.
+     * If it refuses them, or does not answer, the phone goes on being of the app it was of, with all it had, and the log says so:
+     * the next call, or the next start, asks again. Another [appId] starts from nothing: a new device with no tags, no groups and
+     * nobody logged in. The device of the app before is erased from its server once this one has registered the phone.
      *
      * @param appKey the public key of the app, never its server key.
      * @param baseUrl where the platform is, as in "https://api.pushroute.dev".
@@ -144,30 +148,40 @@ public object Push {
     ) {
         synchronized(lock) {
             val before = runtime
-            // What the code of the app gave wins over the manifest, whichever comes last.
-            if (before != null && (before.config == config || opensLinks == null)) {
-                // The SDK may have started from the manifest, before the code of the app could say it.
-                if (opensLinks != null && opensLinks != before.opensLinks) before.chooseLinks(opensLinks)
-                if (before.config == config && before.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
-                    PushLog.warn("initialize was called again with other options: ignored in this run")
-                }
-                return
-            }
-            if (before != null) {
-                PushLog.info("initialize was called with another app id, key or address: going on with those")
-                // What was asked of it before it had read its files is asked of the next.
-                early += before.close()
-                states.value = PushState.UNKNOWN
-            }
             val app = context.applicationContext
-            secondProcess(app)?.let { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") }
-            val new = Runtime(app, config, transport, platform ?: FirebasePlatform(app), options, before?.scope?.coroutineContext?.job, isChosen = opensLinks != null)
-            opensLinks?.let(new::chooseLinks)
-            runtime = new
-            new.tell { it.proofProvider = proofs }
-            early.forEach(new::tell)
-            early.clear()
+            val asked = Setup(config.trimmed(), transport, platform ?: before?.setup?.platform ?: FirebasePlatform(app), options, isChosen = opensLinks != null)
+            if (before == null) {
+                secondProcess(app)?.let { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") }
+                return run(Runtime(app, asked), opensLinks)
+            }
+            // The SDK may have started from the manifest, before the code of the app could say it.
+            if (opensLinks != null && opensLinks != before.opensLinks) before.chooseLinks(opensLinks)
+            if (before.config == asked.config && before.setup.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
+                PushLog.warn("initialize was called again with other options: ignored in this run")
+            }
+            // What the code of the app gave wins over the manifest, whichever comes last.
+            if (opensLinks == null || before.goesOn(asked)) return
+            goOnWith(before, Runtime(app, asked, before))
         }
+    }
+
+    /** Inside the lock. */
+    private fun run(new: Runtime, opensLinks: Boolean?) {
+        opensLinks?.let(new::chooseLinks)
+        runtime = new
+        new.tell { it.proofProvider = proofs }
+        early.forEach { new.tell(command = it) }
+        early.clear()
+    }
+
+    /** From one app to another, unless a later call was first. */
+    internal fun goOnWith(before: Runtime, new: Runtime): Unit = synchronized(lock) {
+        if (runtime !== before || new.isTaken && !before.wants(new.setup)) return
+        PushLog.info("initialize was called with another app id, key or address: going on with those")
+        // What was asked of it and not done yet is asked of the next.
+        early += before.close()
+        if (new.isTaken) states.value = PushState.UNKNOWN
+        run(new, before.opensLinks)
     }
 
     /** The name of this process when it is not the main one. Null also when it cannot be known, as before Android 9. */
@@ -192,11 +206,11 @@ public object Push {
         LiveDesk.reset()
     }
 
-    internal fun tell(command: (PushEngine) -> Unit) {
+    internal fun tell(atOnce: Boolean = false, command: (PushEngine) -> Unit) {
         synchronized(lock) {
             val current = runtime
             when {
-                current != null -> current.tell(command)
+                current != null -> current.tell(atOnce, command)
                 early.size < MAX_EARLY -> early += command
                 else -> PushLog.warn("too many calls before initialize: one was dropped")
             }
@@ -318,7 +332,10 @@ public object Push {
      */
     @JvmStatic
     public fun login(userId: String, proof: String): Unit = tell {
+        val last = it.userId
         it.login(userId, proof)
+        // Who wrote to somebody else is not for this one.
+        if (last != null && last != it.userId) Conversations.forget()
         LiveDesk.personMayHaveChanged()
     }
 
@@ -398,7 +415,8 @@ public object Push {
     public fun eraseData() {
         Notifications.forget()
         LiveDesk.forget()
-        tell {
+        // Not even for the answer of a server: the process may end before.
+        tell(atOnce = true) {
             it.erase()
             Conversations.forget()
             runtime?.app?.let(WidgetDesk::forget)
@@ -850,18 +868,28 @@ public object Push {
     private const val MAX_WAITING = 10
 }
 
-internal data class Config(val appId: String, val appKey: String, val baseUrl: String)
+internal data class Config(val appId: String, val appKey: String, val baseUrl: String) {
+    /** As it is used: a slash at the end is not another address. */
+    fun trimmed(): Config = copy(baseUrl = baseUrl.trimEnd('/'))
+}
+
+/** What [Push.initialize] was called with. [isChosen]: by the code of the app, and not by the manifest. */
+internal class Setup(val config: Config, val transport: HttpTransport, val platform: Platform, val options: PushOptions, val isChosen: Boolean)
 
 /** What exists from [Push.initialize] on. */
 internal class Runtime(
-    val app: Context, given: Config, transport: HttpTransport, platform: Platform, val options: PushOptions,
-    /** What the one before was doing, when the app calls [Push.initialize] with something else: both use the same files. */
-    before: Job? = null,
-    /** By the code of the app, and not by the manifest. */
-    private val isChosen: Boolean = true,
+    val app: Context, val setup: Setup,
+    /** When the app calls [Push.initialize] with something else: both use the same files. */
+    private var before: Runtime? = null,
+    /** The server of [setup] said that it has that app. */
+    val isTaken: Boolean = false,
 ) {
-    @Volatile var config: Config = given
+    /** The one that the phone is of, which may not be the one of [setup]. */
+    @Volatile var config: Config = setup.config
         private set
+    /** Another app that the code asked for, while its server is asked and after it refused. */
+    private var wanted: Setup? = null
+    private val transport = setup.transport
     /** Lives as long as the process, like the SDK; [close] ends it. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     val ready = CompletableDeferred<PushEngine>()
@@ -945,15 +973,23 @@ internal class Runtime(
         Screens.runtime = this
         // Reading the files and the keystore takes a moment: never on the thread that started the app.
         scope.launch(Dispatchers.IO) {
-            before?.join()
+            before?.let {
+                it.scope.coroutineContext.job.join()
+                it.engine?.close()
+            }
             waitForFiles()
-            // Before the first unlock nobody could read which app the code gave last: the one of the manifest would take its place.
-            if (!isChosen) ManifestConfig.read(app, quiet = true)?.let { config = it.first }
-            val made = start(transport, platform)
+            val made = start()
+            before = null
             var told = made.installation
+            var person = made.userId
             made.status.collect {
                 Push.changed(this@Runtime)
                 LiveDesk.personMayHaveChanged()
+                // The server may end a login too.
+                made.userId.let { now ->
+                    if (person != null && person != now) Conversations.forget(app)
+                    person = now
+                }
                 // The server lost this device, and hears again what it does not hear with the registration.
                 if (told != made.installation) {
                     told = made.installation
@@ -964,26 +1000,36 @@ internal class Runtime(
     }
 
     /** Reads the disk. */
-    private fun start(transport: HttpTransport, platform: Platform): PushEngine {
+    private fun start(): PushEngine {
         val folder = folder(app)
+        val state = File(folder, "state.json")
+        // A message may start the app with only the manifest. Not read before, as the files may have been locked.
+        val asked = if (setup.isChosen) setup else Setup(ManifestConfig.lastOf(app) ?: setup.config, transport, setup.platform, setup.options, isChosen = false)
+        // The one that the phone is of, if it ever was of one, stays until the server of another takes it.
+        config = (if (isTaken) null else known(state)) ?: asked.config
+        val isSettled = config == asked.config
         // Before the notes of the app before are gone.
-        if (isChosen) ManifestConfig.choose(app, config)
+        if (isSettled && setup.isChosen) ManifestConfig.choose(app, config)
         val inApp = InAppStore(File(folder, "inapp.json"))
         val made = PushEngine(
             scope, { request -> transport.send(request).also { clock.answered(it.date) } }, config.baseUrl, config.appId, config.appKey,
-            stateFile = File(folder, "state.json"), secrets = KeystoreSecretStore(File(folder, "secret")),
-            platform = platform, appVersion = appVersion(app), tokenOnceAllowed = options.tokenOnlyWhenAllowed,
+            stateFile = state, secrets = KeystoreSecretStore(File(folder, "secret")),
+            platform = setup.platform, appVersion = appVersion(app), tokenOnceAllowed = setup.options.tokenOnlyWhenAllowed,
             inApp = inApp, visible = { isForeground }, farewells = KeystoreSecretStore(File(folder, "farewells")),
         )
         made.uptime = { uptime(app) }
-        made.onRefused = Push::refused
-        engine = made
-        if (made.isAnotherApp) LiveDesk.forgetNow(app)
-        // In the order they were asked for, and before any made from here on.
-        synchronized(gate) {
-            waiting?.forEach { it(made) }
-            waiting = null
+        made.onRefused = {
+            // The server of this app never took the phone: the next start is not to begin with it.
+            if (it.kind == ChangeKind.REGISTRATION && !made.isKnown && setup.isChosen) ManifestConfig.forget(app)
+            Push.refused(it)
         }
+        engine = made
+        if (made.isAnotherApp) {
+            LiveDesk.forgetNow(app)
+            Conversations.forget(app)
+        }
+        // In the order they were asked for, and before any made from here on.
+        synchronized(gate) { if (isSettled) release() else tryOut(asked) }
         ready.complete(made)
         InAppScreen.use(this, inApp)
         // A screen that was already in front: the messages inside the app may show on it.
@@ -1006,14 +1052,75 @@ internal class Runtime(
         return made
     }
 
-    fun tell(command: (PushEngine) -> Unit) {
+    /** The app whose server has this phone. Null: none has, or its key is not known. Reads the disk. */
+    private fun known(state: File): Config? {
+        val app = KnownApp.of(state) ?: return null
+        fun Config.isThat() = appId == app.appId && baseUrl == app.baseUrl
+        // 0.6.0 did not keep the key. It went on with the first that it was given, which is the one of the manifest if that names the app.
+        val key = app.appKey ?: listOfNotNull(before?.config, ManifestConfig.inManifest(this.app)).firstOrNull { it.isThat() }?.appKey
+        return key?.let { Config(app.appId, it, app.baseUrl) }
+    }
+
+    /** False: the phone is of no app yet, or its files are not read, so another runtime starts with [asked]. */
+    fun goesOn(asked: Setup): Boolean = synchronized(gate) {
+        when {
+            asked.config == config -> {
+                // Back to the one it is of, whatever the other one answers.
+                if (wanted != null) release()
+                wanted = null
+                // Nothing says yet that this is the app of the phone.
+                setup.isChosen || engine != null
+            }
+            asked.config == wanted?.config -> true
+            engine?.isKnown != true -> false
+            else -> { tryOut(asked); true }
+        }
+    }
+
+    fun wants(asked: Setup): Boolean = synchronized(gate) { wanted === asked }
+
+    /** Inside the gate. What is asked for from here on waits to know of which app it is. */
+    private fun tryOut(asked: Setup) {
+        wanted = asked
+        waiting = waiting ?: ArrayList()
+        scope.launch {
+            val (id, key, place) = asked.config
+            // A call that blocks is not stopped: it is left behind.
+            val answer = scope.async(Dispatchers.IO) { listOf(KnownApp.refusal(asked.transport, place, id, key)) }
+            val refusal = withTimeoutOrNull(TRY_WAIT) { answer.await() }?.single()
+            if (refusal == "") {
+                Push.goOnWith(this@Runtime, Runtime(app, asked, this@Runtime, isTaken = true))
+                return@launch
+            }
+            synchronized(gate) {
+                if (wanted !== asked) return@launch
+                if (refusal == null) {
+                    PushLog.warn("initialize: the server of the app $id did not answer. This phone goes on being of the app ${config.appId}, until initialize is called again")
+                    wanted = null
+                } else {
+                    PushLog.error("initialize: $refusal ($id, $place). This phone goes on being of the app ${config.appId}: correct what initialize is given")
+                    // Messages and taps start with the one that is good.
+                    if (asked.isChosen) ManifestConfig.choose(app, config)
+                }
+                release()
+            }
+            Push.changed(this@Runtime)
+        }
+    }
+
+    /** Inside the gate. */
+    private fun release() {
+        val made = engine ?: return
+        waiting?.forEach { it(made) }
+        waiting = null
+    }
+
+    /** [atOnce]: also now, if there is something to wait for, and then again for the app that it ends up being. */
+    fun tell(atOnce: Boolean = false, command: (PushEngine) -> Unit) {
         synchronized(gate) {
             val early = waiting
-            if (early != null) {
-                early += command
-                return
-            }
-            engine?.let(command)
+            if (early != null) early += command
+            if (early == null || atOnce) engine?.let(command)
         }
         Push.changed(this)
     }
@@ -1060,6 +1167,9 @@ internal class Runtime(
     }
 
     companion object {
+        /** How long what the app asks for waits for the server of another app. */
+        private const val TRY_WAIT = 10_000L
+
         /** Outside the backups: a restore on another phone must not bring this one's identity. */
         fun folder(context: Context) = File(context.noBackupFilesDir, "pushroute")
 

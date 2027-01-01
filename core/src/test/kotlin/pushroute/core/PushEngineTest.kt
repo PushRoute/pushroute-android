@@ -1732,7 +1732,7 @@ class PushEngineTest {
         engine.setTags(mapOf("note" to text("x")))
         runCurrent()
         assertEquals(
-            setOf("deviceId", "optedIn", "language", "tags", "groups", "user", "proof", "queue", "nextSeq", "report", "reportedAt", "blank", "lastOpened", "lastOpenedAt", "timezoneRefusedAt", "waitUntil", "removedAt", "waitingUser", "appId", "baseUrl", "appKey", "asked", "registration"),
+            setOf("deviceId", "optedIn", "language", "tags", "groups", "user", "proof", "queue", "nextSeq", "report", "reportedAt", "blank", "lastOpened", "lastOpenedAt", "timezoneRefusedAt", "waitUntil", "removedAt", "waitingUser", "appId", "baseUrl", "appKey", "asked", "registration", "known"),
             Json.parseObject(file.readText())!!.keys,
         )
     }
