@@ -27,7 +27,7 @@ PLACES = [
     ("docs/guide.md", rf"(pushroute-android/){NUMBER}(\b)"),
 ]
 # What this repository publishes. Others publish under dev/pushroute/ too, with versions of their own.
-ARTIFACTS = ["pushroute-core", "pushroute-fcm", "pushroute-calls"]
+ARTIFACTS = ["pushroute-core", "pushroute-fcm"]
 BOT = "github-actions[bot]", "41898282+github-actions[bot]@users.noreply.github.com"
 
 

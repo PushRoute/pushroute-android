@@ -83,7 +83,7 @@ These are required on each pull request:
 
 | Check | Workflow | It says that |
 |---|---|---|
-| Build and test | `test.yml` | The modules build, their tests pass, the public API is the one kept in `core/api`, `fcm/api` and `calls/api`, Android lint is clean, the SDK stays under its size limits, and the bundle of a release is complete |
+| Build and test | `test.yml` | The modules build, their tests pass, the public API is the one kept in `core/api`, `fcm/api` and `calls/api`, Android lint is clean, the SDK stays under its size limits, and the bundle of a release, which is `core` and `fcm`, is complete |
 | CodeQL (Kotlin, Python, Actions) | `codeql.yml` | No new vulnerability in the code, the scripts or the workflows |
 | Dependencies | `pull-request.yml` | No new dependency with a known vulnerability or with a licence that an app cannot take |
 | Workflows | `actions.yml` | Every action is fixed to a full commit, and the Gradle wrapper is one that Gradle published |

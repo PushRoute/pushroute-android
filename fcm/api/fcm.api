@@ -199,15 +199,6 @@ public final class pushroute/PushChannel {
 	public final fun setVisibility (Lpushroute/PushVisibility;)V
 }
 
-public final class pushroute/PushDoor {
-	public static final field INSTANCE Lpushroute/PushDoor;
-	public static field calls Lkotlin/jvm/functions/Function2;
-	public final fun getEngine ()Lkotlinx/coroutines/Deferred;
-	public final fun icon (Landroid/content/Context;)I
-	public final fun picture (Landroid/content/Context;Ljava/lang/String;)Landroid/graphics/Bitmap;
-	public final fun warn (Ljava/lang/String;)V
-}
-
 public final class pushroute/PushFcm {
 	public static final field INSTANCE Lpushroute/PushFcm;
 	public static final fun onMessageReceived (Landroid/content/Context;Lcom/google/firebase/messaging/RemoteMessage;)Z

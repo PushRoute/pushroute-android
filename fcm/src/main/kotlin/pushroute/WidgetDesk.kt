@@ -46,7 +46,7 @@ internal object WidgetDesk {
     /** The message is for the widgets, and there is nothing in it for the app. */
     fun isFor(data: Map<String, String>): Boolean = Json.parseObject(data["push"].orEmpty())?.get("refresh") == true
 
-    /** What was told is of a device that is no more, also by `pushroute-calls`. */
+    /** What was told is of a device that is no more, also by the module `calls`. */
     fun forget(app: Context) { for (name in listOf("widgets", "calls")) File(Runtime.folder(app), name).delete() }
 
     /** The platform hears whether there is a widget, when it does not know. What could not be told waits for the next time: the app is opened often. */

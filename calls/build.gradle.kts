@@ -5,9 +5,9 @@ import org.jetbrains.kotlin.gradle.dsl.abi.ExperimentalAbiValidation
 plugins {
     alias(libs.plugins.android.library)
     alias(libs.plugins.kotlin.android)
-    `maven-publish`
 }
 
+// Built and tested, and not published: the platform does not offer them yet.
 description = "Incoming calls of the Pushroute SDK for Android: the phone rings with the call notification of the system."
 
 android {
@@ -17,8 +17,6 @@ android {
     defaultConfig {
         minSdk = 23
     }
-
-    publishing { singleVariant("release") { withSourcesJar() } }
 
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 
@@ -58,11 +56,5 @@ dependencies {
     testImplementation(libs.robolectric)
 }
 
-publishing {
-    publications {
-        register<MavenPublication>("release") {
-            artifactId = "pushroute-calls"
-            afterEvaluate { from(components["release"]) }
-        }
-    }
-}
+// What `fcm` has for the calls, `PushDoor`, is internal: no app sees it. This module does, as the tests of `fcm` do.
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach { friendPaths.from(libraries.filter { "/fcm/" in it.invariantSeparatorsPath }) }

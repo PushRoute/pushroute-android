@@ -78,7 +78,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 def bundle(version, text="x"):
     data = io.BytesIO()
     with zipfile.ZipFile(data, "w") as archive:
-        for artifact in ["pushroute-core", "pushroute-fcm", "pushroute-calls"]:
+        for artifact in ["pushroute-core", "pushroute-fcm"]:
             for ending in [".pom", ".pom.asc", ".module", ".aar", ".aar.sha1"]:
                 archive.writestr(f"dev/pushroute/{artifact}/{version}/{artifact}-{version}{ending}", f"{artifact}{ending}{text}")
     return data.getvalue()
@@ -107,7 +107,7 @@ class Test(unittest.TestCase):
         self.assertEqual(self.publish("0.9.0")[0], 0)
         first = dict(self.bucket.files)
         self.assertEqual(self.publish("0.10.0")[0], 0)
-        self.assertEqual({k for k in first if first[k] != self.bucket.files[k]}, {f"dev/pushroute/{a}/maven-metadata.xml" for a in ["pushroute-core", "pushroute-fcm", "pushroute-calls"]})
+        self.assertEqual({k for k in first if first[k] != self.bucket.files[k]}, {f"dev/pushroute/{a}/maven-metadata.xml" for a in ["pushroute-core", "pushroute-fcm"]})
         self.assertLess(self.listed().index("<version>0.9.0<"), self.listed().index("<version>0.10.0<"))
         self.assertIn("<release>0.10.0</release>", self.listed())
         for key, cache in self.bucket.writes:
