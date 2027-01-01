@@ -176,7 +176,7 @@ class InAppBehaviourTest {
         idle(300)
         assertFalse(before!!.isShowing)
         assertEquals(next, dialog!!.let { android.view.ContextThemeWrapper::class.java.cast(it.context)!!.baseContext })
-        assertEquals(1, events().size)
+        soon("it is told") { events().size == 1 }
         press("Later")
         soon("it is told") { events().size == 2 }
         assertTrue("pressed" in events().last())
