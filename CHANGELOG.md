@@ -12,6 +12,13 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
   20 properties. It is kept with no connection and counted on the day it happened, and a retry counts once. An event that the
   platform refuses, or one too many for the day, is dropped with a line in the log, and nothing else waits for it.
 
+### Fixed
+
+- **A tap on several notifications that Android shows as one opens the newest message, and counts.** Without `group`, Android put them in a
+  group of its own, whose tap only opened the app. Now they have a summary of the SDK, as those with a `group` have: the tap opens the newest and leaves the
+  rest. One alone looks as before, and nothing changes for messages with a `group`. An app that reads its own notifications finds the group
+  `pushroute.loose`, or `pushroute.loose.quiet`, in those that had none.
+
 ## 0.5.0 (2026-12-30)
 
 ### Another group, in our own repository

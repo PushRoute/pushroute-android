@@ -124,6 +124,27 @@ class DeviceTest {
         }
     }
 
+    /** As many as Android groups by itself, one right after another, as they come to a phone that was without connection. */
+    @Test fun several_with_no_group_open_the_newest_when_tapped_together() {
+        assumeTrue("before Android 7 there is no group", Build.VERSION.SDK_INT >= 24)
+        Push.start(app, Config("a", "k", "http://127.0.0.1:1"), { throw java.io.IOException("no server") }, LivePlatform())
+        val clicks = CopyOnWriteArrayList<String>()
+        Push.Notifications.addClickListener { clicks += it.messageId }
+        val ids = List(NotificationDrawer.many) { "m$it" }
+        for (id in ids) NotificationDrawer.show(app, PushNotification.parse(mapOf("title" to id, "body" to "b", "push" to """{"id":"$id"}"""))!!)
+        val summary = NotificationDrawer.summaryTag(NotificationDrawer.LOOSE)
+        eventually("the summary is of the newest") { shown(summary)?.title == ids.last() }
+        // The system looks again after a while, and groups what has no group or no summary.
+        Thread.sleep(4_000)
+        assertEquals("only ours: ${screen()}", ids.toSet() + summary, manager.activeNotifications.map { it.tag }.toSet())
+        for ((opened, next) in ids.reversed().zip(ids.reversed().drop(1) + null)) {
+            shown(summary)!!.notification.contentIntent.send()
+            eventually("the tap opens $opened") { clicks.lastOrNull() == opened }
+            eventually("only that one goes") { shown(opened) == null && shown(summary)?.title == next }
+        }
+        assertEquals(ids.reversed(), clicks)
+    }
+
     @Test fun a_change_of_the_time_zone_reaches_the_SDK() {
         fun shell(command: String) = android.os.ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command)).use { it.readBytes().toString(Charsets.UTF_8) }
         val before = java.util.TimeZone.getDefault().id
