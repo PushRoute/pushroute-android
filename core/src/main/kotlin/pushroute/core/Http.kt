@@ -108,7 +108,7 @@ public class UrlConnectionTransport(
 }
 
 /** The version of the library, which goes in every call. The build says the same: a test looks at it. */
-@InternalPushApi public const val SDK_VERSION: String = "0.5.0"
+@InternalPushApi public const val SDK_VERSION: String = "0.6.0"
 
 /** Who calls: the SDK and its version, and nothing of the phone nor of the app. */
 @InternalPushApi public const val USER_AGENT: String = "pushroute-android/$SDK_VERSION"

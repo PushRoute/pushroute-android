@@ -4,7 +4,7 @@ Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call t
 replaced is deprecated first, never removed in the same version. The [guide](docs/guide.md) has the how; this file has the what, for
 apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
 
-## Unreleased
+## 0.6.0 (not published yet)
 
 ### Added
 
