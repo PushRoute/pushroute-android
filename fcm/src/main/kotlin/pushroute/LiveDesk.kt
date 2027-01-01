@@ -83,7 +83,7 @@ internal object LiveDesk {
     private fun <T> locked(app: Context, work: (LiveStore) -> T): T = synchronized(lock) { work(store(app)) }
 
     /** What the app asks for, once the files can be read and in the order it was asked. */
-    private fun run(work: (Context, LiveStore) -> Unit) = Push.tell {
+    private fun run(atOnce: Boolean = false, work: (Context, LiveStore) -> Unit) = Push.tell(atOnce) {
         val current = Push.runtime ?: return@tell
         current.scope.away(inOrder) {
             locked(current.app) { work(current.app, it) }
@@ -107,7 +107,7 @@ internal object LiveDesk {
     fun stop(id: String) = run { app, _ -> takeAway(app, id, tell = true) }
 
     /** Somebody erased their data: nothing of it stays, and the server forgets by itself who follows what. */
-    fun forget() = run(::wipe)
+    fun forget() = run(atOnce = true, ::wipe)
 
     /** The app is another one from here on. Reads the disk. */
     fun forgetNow(app: Context) = locked(app) { wipe(app, it) }
@@ -192,7 +192,12 @@ internal object LiveDesk {
             }
             post(app, activity, icon, sounds, (current.leavesAt - at) * 1_000)
             // Not exact, which needs no permission. A phone that sleeps gets it when it wakes up, before somebody looks.
-            alarms(app)?.set(AlarmManager.RTC, current.nextChange(at) * 1_000, LiveDrawer.time(app, record.id))
+            try {
+                alarms(app)?.set(AlarmManager.RTC, current.nextChange(at) * 1_000, LiveDrawer.time(app, record.id))
+            } catch (error: RuntimeException) {
+                // An app may have 500 at once, and no more.
+                warn("a live activity does not go by itself when its time comes", error)
+            }
         }
     }
 

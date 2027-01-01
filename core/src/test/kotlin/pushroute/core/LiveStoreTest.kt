@@ -19,6 +19,16 @@ class LiveStoreTest {
     private fun push(event: String, timestamp: Long, more: String = "", title: String = "$timestamp") =
         Json.parseObject("""{"id":"m1","type":"Match","event":"$event","timestamp":$timestamp,"state":{"n":$timestamp},"android":{"title":"$title"},"expiresAt":100000$more}""")!!
 
+    @Test fun `a change that comes before it is known who uses the app leaves it to the person it was for`() {
+        val mine = ""","forUser":true"""
+        store.push(push("start", 10, mine), "user-1", 10)
+        val next = again()
+        assertEquals("user-1", next.push(push("update", 20, mine), null, 11)!!.user)
+        // Nobody uses the app, as it turns out.
+        assertEquals(listOf("m1"), next.ofOthers(null).map { it.id })
+        assertEquals(null, next.push(push("update", 30), "user-1", 12)!!.user, "it is for nobody in particular now")
+    }
+
     @Test fun `the newest change stays, whatever comes first and also after the process ends`() {
         assertEquals(LiveDebt.FOLLOW, store.push(push("start", 10, ""","attributes":{"home":"Reds"}"""), null, 10)!!.debt)
         assertEquals("30", store.push(push("update", 30), null, 11)!!.shown(11)!!.title)

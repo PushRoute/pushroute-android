@@ -22,12 +22,21 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
+import org.robolectric.shadows.ShadowAlarmManager
 
 /** Takes note of the topics, which in an app are asked of Google. */
 internal class FakeTopics : LiveTopics {
     val calls = CopyOnWriteArrayList<String>()
     override fun join(topic: String) { calls += "join $topic" }
     override fun leave(topic: String) { calls += "leave $topic" }
+}
+
+/** The system of an app that has 500 alarms already. */
+@Implements(AlarmManager::class)
+class NoMoreAlarms : ShadowAlarmManager() {
+    @Implementation override fun set(type: Int, triggerAtMs: Long, operation: android.app.PendingIntent?) { throw IllegalStateException("Maximum limit of concurrent alarms 500 reached") }
 }
 
 @RunWith(RobolectricTestRunner::class)
@@ -91,6 +100,17 @@ class LiveActivitiesTest {
         arrive("update", 5)
         assertEquals("at 4", shown()!!.title())
         assertEquals(1, shadowOf(manager).size())
+    }
+
+    @Config(shadows = [NoMoreAlarms::class])
+    @Test fun `it shows with no room for its alarm`() {
+        Push.setLogLevel(LogLevel.WARN)
+        val lines = CopyOnWriteArrayList<String>()
+        Push.setLogListener { _, line -> lines += line }
+        assertTrue(arrive("start", 1))
+        assertEquals("at 1", shown()!!.title())
+        assertTrue("$lines", lines.any { "does not go by itself" in it })
+        assertTrue("the rest goes on", "PUT device/activities/m1" in transport.calls)
     }
 
     @Test fun `it draws all it is told`() {

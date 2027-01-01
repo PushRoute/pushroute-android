@@ -263,6 +263,50 @@ class CarouselTest {
         assertEquals(listOf("pushroute.conversation.c1"), RemovedShortcuts.ids)
     }
 
+    private fun own(id: String) = android.content.pm.ShortcutInfo.Builder(app, id).setShortLabel(id).setIntent(Intent(Intent.ACTION_VIEW)).build()
+
+    @Test fun `a conversation takes no room from the shortcuts of the app`() {
+        shadowOf(shortcuts).setMaxShortcutCountPerActivity(2)
+        shortcuts.addDynamicShortcuts(listOf(own("mine")))
+        assertEquals("pushroute.conversation.c1", arrives(chat("m1")).shortcutId)
+        // The last place is of the conversations: the newest has it.
+        assertTrue(Receiver.handle(app, message(chat("m2").replace("\"c1\"", "\"c2\"")), System.currentTimeMillis(), 600))
+        assertEquals(setOf("mine", "pushroute.conversation.c2"), shortcuts.dynamicShortcuts.map { it.id }.toSet())
+        // With none left for them, the message shows all the same.
+        shortcuts.removeDynamicShortcuts(listOf("pushroute.conversation.c2"))
+        shortcuts.addDynamicShortcuts(listOf(own("mine-too")))
+        assertTrue(Receiver.handle(app, message(chat("m3").replace("\"c1\"", "\"c3\"")), System.currentTimeMillis(), 600))
+        val last = manager.activeNotifications.single { it.tag == "pushroute.conversation.c3" }.notification
+        assertNull(last.shortcutId)
+        assertEquals("MessagingStyle", last.template())
+        assertEquals(setOf("mine", "mine-too"), shortcuts.dynamicShortcuts.map { it.id }.toSet())
+    }
+
+    @Config(shadows = [RemovedShortcuts::class])
+    @Test fun `its shortcut goes when another person comes, and when the server ends the login`() {
+        val server = RecordingTransport()
+        Push.start(app, testConfig, server, FakePlatform())
+        fun chatComes() {
+            RemovedShortcuts.ids = emptyList()
+            arrives(chat("m" + System.nanoTime()))
+        }
+        val gone = { RemovedShortcuts.ids == listOf("pushroute.conversation.c1") }
+        chatComes()
+        Push.login("user-1", "proof")
+        eventually("it is settled") { Push.state.value.let { it.login == LoginStatus.LOGGED_IN && it.pendingChanges == 0 } }
+        assertEquals("nobody left", emptyList<String>(), RemovedShortcuts.ids)
+        Push.login("user-2", "proof")
+        eventually("another person came", gone)
+        eventually("it is settled") { Push.state.value.let { it.login == LoginStatus.LOGGED_IN && it.pendingChanges == 0 } }
+        chatComes()
+        // What the server says of the device has no user any more.
+        server.answers["PUT device"] = """{"id":"d","tags":{},"groups":[]}"""
+        (Push.runtime!!.setup.platform as FakePlatform).token = "token-2"
+        Push.refresh()
+        eventually("the login ended", gone)
+        Push.shutdown()
+    }
+
     @Config(sdk = [24])
     @Test fun `on Android 7 it shows who writes, and needs no shortcut`() {
         val drawn = arrives(chat("m1"), "body" to "One")

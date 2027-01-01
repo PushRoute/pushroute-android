@@ -123,7 +123,8 @@ public class LiveStore(private val file: File) {
         val fields = new.filterKeys { it !in NOT_KEPT } + ("attributes" to (new["attributes"] ?: was.fields["attributes"])) +
             ("topic" to (new["topic"] ?: was.fields["topic"]))
         val next = was.copy(
-            fields = fields, endedAt = if (ended) now else null, user = if (new["forUser"] == true) user else null, unknown = 0,
+            fields = fields, endedAt = if (ended) now else null, // Whoever it was for, while nobody is known: the app may not have read its files yet.
+            user = if (new["forUser"] == true) user ?: was.user else null, unknown = 0,
             // Over: the server forgets who follows it, but a topic is left by who listens.
             debt = if (ended && fields["topic"] != null) LiveDebt.LEAVE else if (ended) LiveDebt.NONE else was.debt,
         )

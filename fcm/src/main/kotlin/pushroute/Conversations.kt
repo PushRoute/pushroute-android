@@ -47,6 +47,10 @@ internal object Conversations {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
         return try {
             val id = PREFIX + conversation.id
+            if (!hasRoom(context, id)) {
+                PushLog.debug("no shortcut for a conversation: the ones of the app take all the room")
+                return null
+            }
             ShortcutInfoCompat.Builder(context, id)
                 .setShortLabel(conversation.title.takeIf { conversation.isGroup } ?: conversation.sender.name)
                 .setLongLived(true).setIsConversation().setPerson(writer).setIcon(icon).setLocusId(LocusIdCompat(id))
@@ -57,6 +61,16 @@ internal object Conversations {
             PushLog.debug("no shortcut for a conversation: ${error.javaClass.simpleName}")
             null
         }
+    }
+
+    /** Where there is no room, the system takes the last shortcut away, which may be one of the app: one of ours goes first. */
+    private fun hasRoom(context: Context, id: String): Boolean {
+        val shown = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_MANIFEST).distinctBy { it.id }
+        if (shown.any { it.id == id } || shown.size < ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)) return true
+        val oldest = shown.filter { it.id.startsWith(PREFIX) }.minByOrNull { it.lastChangedTimestamp } ?: return false
+        // Its notification, if it is still there, keeps it among the conversations.
+        ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(oldest.id))
+        return true
     }
 
     /** What the person wrote goes under the rest. False where the system cannot say what is there. */
