@@ -9,7 +9,7 @@ plugins {
 allprojects {
     // A domain of ours, also registered as a namespace of Maven Central. The Kotlin package is still `pushroute`: apps import that one.
     group = "dev.pushroute"
-    version = "0.6.0"
+    version = "0.7.0"
 }
 
 // What goes to https://maven.pushroute.dev is staged here first.

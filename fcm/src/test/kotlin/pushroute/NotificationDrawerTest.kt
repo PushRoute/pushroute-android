@@ -52,7 +52,8 @@ class NotificationDrawerTest {
         assertEquals("Only a title", notification.extras.getString(Notification.EXTRA_TITLE))
         assertNull(notification.extras.getCharSequence(Notification.EXTRA_TEXT))
         assertNull(notification.actions)
-        assertNull(notification.group)
+        // Of the SDK, and with no summary while it is alone: it shows as one with no group.
+        assertEquals(NotificationDrawer.LOOSE, notification.group)
         assertEquals(0, notification.number)
         assertEquals(1, shadowOf(manager).size())
     }
@@ -102,7 +103,7 @@ class NotificationDrawerTest {
         // Without one, each message is its own.
         NotificationDrawer.show(app, parse("""{"id":"m3"}"""))
         NotificationDrawer.show(app, parse("""{"id":"m4"}"""))
-        assertEquals(3, shadowOf(manager).size())
+        assertEquals(setOf("inbox", "m3", "m4"), manager.activeNotifications.map { it.tag }.toSet() - NotificationDrawer.summaryTag(NotificationDrawer.LOOSE))
     }
 
     @Test fun `a group has a summary, which goes away with its last notification`() {
@@ -243,8 +244,50 @@ class NotificationDrawerTest {
         assertEquals(0, NotificationDrawer.build(app, parse("""{"id":"m1","color":"green"}"""), Media.NONE).build().color)
     }
 
+    private fun loose(id: String, more: String = "") = PushNotification.parse(mapOf("title" to id, "body" to "b", "push" to """{"id":"$id"$more}"""))!!
+    private fun tapped(notification: Notification) = PushNotification.fromJson(shadowOf(notification.contentIntent).savedIntent.getStringExtra(NotificationDrawer.EXTRA_NOTIFICATION)!!)!!.messageId
+
+    @Test fun `several with no group get one of the SDK, whose tap is the one of the newest`() {
+        val summary = NotificationDrawer.summaryTag(NotificationDrawer.LOOSE)
+        // What the app, or another library of it, shows by itself.
+        manager.createNotificationChannel(NotificationChannel("app", "App", NotificationManager.IMPORTANCE_DEFAULT))
+        repeat(3) { manager.notify("own$it", 7, Notification.Builder(app, "app").setSmallIcon(R.drawable.pushroute_ic_notification).build()) }
+        NotificationDrawer.show(app, parse("{\"id\":\"g1\",\"group\":\"news\"}"))
+        val many = NotificationDrawer.many
+        for (at in 1 until many) NotificationDrawer.show(app, loose("m$at"))
+        assertNull("fewer than Android groups by itself", shown(summary))
+        NotificationDrawer.show(app, loose("m$many"))
+        assertEquals("m$many", tapped(shown(summary)!!))
+        assertTrue(shown(summary)!!.flags and Notification.FLAG_GROUP_SUMMARY != 0)
+        assertEquals(List(3) { null }, List(3) { shadowOf(manager).getNotification("own$it", 7)!!.group })
+        assertEquals("news", shown("g1")!!.group)
+
+        // The tap: that one goes, and the summary is of the newest left, down to the last.
+        for (at in many downTo 2) {
+            NotificationDrawer.dismiss(app, loose("m$at"))
+            assertNull(shown("m$at"))
+            assertEquals("m${at - 1}", tapped(shown(summary)!!))
+        }
+        NotificationDrawer.show(app, loose("again"))
+        assertEquals("there is a summary already", "again", tapped(shown(summary)!!))
+        for (id in listOf("again", "m1")) NotificationDrawer.dismiss(app, loose(id))
+        assertNull(shown(summary))
+        assertNotNull(shadowOf(manager).getNotification("own0", 7))
+    }
+
+    @Test fun `the quiet ones are apart from those that interrupt`() {
+        manager.createNotificationChannel(NotificationChannel("quiet", "Quiet", NotificationManager.IMPORTANCE_LOW))
+        for (at in 1..NotificationDrawer.many) NotificationDrawer.show(app, loose("q$at", ",\"channel\":\"quiet\""))
+        NotificationDrawer.show(app, loose("m1"))
+        assertEquals(NotificationDrawer.QUIET, shown("q1")!!.group)
+        assertEquals(NotificationDrawer.LOOSE, shown("m1")!!.group)
+        assertNotNull(shown(NotificationDrawer.summaryTag(NotificationDrawer.QUIET)))
+        assertNull(shown(NotificationDrawer.summaryTag(NotificationDrawer.LOOSE)))
+    }
+
     @Test fun `taking it away only concerns the summary of its group`() {
-        assertNull(NotificationDrawer.build(app, parse("""{"id":"m1"}"""), Media.NONE).build().deleteIntent)
+        val loose = shadowOf(NotificationDrawer.build(app, parse("""{"id":"m1"}"""), Media.NONE).build().deleteIntent)
+        assertEquals(NotificationDrawer.LOOSE, loose.savedIntent.getStringExtra(NotificationDrawer.EXTRA_GROUP))
         val intent = shadowOf(NotificationDrawer.build(app, parse(full), Media.NONE).build().deleteIntent)
         assertTrue(intent.isBroadcast)
         assertTrue(intent.flags and PendingIntent.FLAG_IMMUTABLE != 0)

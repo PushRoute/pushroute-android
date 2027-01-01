@@ -235,7 +235,9 @@ class CarouselTest {
         assertTrue(style().isGroupConversation)
         assertEquals("Trip", style().conversationTitle)
         Receiver.handle(app, message(chat("m2"), "collapseId" to "mine"), System.currentTimeMillis(), 600)
-        assertEquals(setOf("pushroute.conversation.c1", "mine"), manager.activeNotifications.map { it.tag }.toSet())
+        // And the summary of those with no group, which comes at as many as Android itself would group.
+        val summary = setOf(NotificationDrawer.summaryTag(NotificationDrawer.LOOSE))
+        assertEquals(setOf("pushroute.conversation.c1", "mine"), manager.activeNotifications.map { it.tag }.toSet() - summary)
     }
 
     @Test fun `a reply stays under the messages, and the next one after it`() {

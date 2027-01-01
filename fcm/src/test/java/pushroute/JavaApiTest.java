@@ -10,6 +10,7 @@ import android.app.Application;
 import android.os.Looper;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -73,6 +74,8 @@ public class JavaApiTest {
         Push.trackOutcome("signup");
         Push.trackOutcome("purchase", 12.5);
         Push.trackOutcome("purchase", 12.5, "order-1");
+        Push.track("cart_updated");
+        Push.track("cart_updated", Collections.singletonMap("items", 2));
         Push.optOut();
         Push.optIn();
         Push.refresh();

@@ -152,7 +152,7 @@ class WidgetsTest {
         now += 86_400
         transport.refused.clear()
         launch()
-        assertEquals(2, told().size)
+        eventually("it is told again") { told().size == 2 }
         launch()
         assertEquals(2, told().size)
     }

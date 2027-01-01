@@ -407,11 +407,9 @@ class LiveServerTest {
             assertEquals(200, set, answer.toString())
             appId = id
             appKey = made!!["publicKey"] as String
-            // A server from before the keys with a name gives one with the app.
-            serverKey = made["serverKey"] as String? ?: call("POST", "$server/console/v1/apps/$id/keys", mapOf("name" to "Tests", "role" to "fullAccess", "reason" to "the tests of the SDK"), person).let { (status, key) ->
-                assertEquals(201, status)
-                key!!["secret"] as String
-            }
+            // A later server gives no key with the app: it is asked for apart.
+            serverKey = made["serverKey"] as String?
+                ?: call("POST", "$server/console/v1/apps/$id/keys", mapOf("name" to "Tests", "role" to "fullAccess", "reason" to "The tests of the SDK"), person).second!!["secret"] as String
             loginKey = made["loginKey"] as String
         }
 

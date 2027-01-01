@@ -98,6 +98,9 @@ public final class pushroute/Push {
 	public static synthetic fun synced$default (JLpushroute/SyncedCallback;ILjava/lang/Object;)V
 	public static synthetic fun synced$default (Lpushroute/Push;JLkotlin/coroutines/Continuation;ILjava/lang/Object;)Ljava/lang/Object;
 	public final fun testDeviceCode (Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+	public static final fun track (Ljava/lang/String;)V
+	public static final fun track (Ljava/lang/String;Ljava/util/Map;)V
+	public static synthetic fun track$default (Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)V
 	public static final fun trackOutcome (Ljava/lang/String;)V
 	public static final fun trackOutcome (Ljava/lang/String;Ljava/lang/Number;)V
 	public static final fun trackOutcome (Ljava/lang/String;Ljava/lang/Number;Ljava/lang/String;)V

@@ -565,6 +565,8 @@ public final class pushroute/core/PushEngine {
 	public static final field MAX_LANGUAGE I
 	public static final field MAX_LIST I
 	public static final field MAX_NAME I
+	public static final field MAX_PROPERTIES I
+	public static final field MAX_PROPERTY_BYTES I
 	public static final field MAX_REMOVED I
 	public static final field MAX_STRIKES I
 	public static final field MAX_TAGS I
@@ -572,10 +574,13 @@ public final class pushroute/core/PushEngine {
 	public static final field MAX_TOKEN I
 	public static final field MAX_USER I
 	public static final field MAX_VALUE D
+	public static final field NOT_A_PROPERTY Ljava/lang/String;
 	public fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;Lpushroute/core/SecretStore;)V
 	public synthetic fun <init> (Lkotlinx/coroutines/CoroutineScope;Lpushroute/core/HttpTransport;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Lpushroute/core/SecretStore;Lpushroute/core/Platform;Ljava/lang/String;Lkotlin/coroutines/CoroutineContext;Lkotlin/jvm/functions/Function0;Ljava/util/List;ZLkotlin/jvm/functions/Function0;Lpushroute/core/InAppStore;Lkotlin/jvm/functions/Function0;Lpushroute/core/SecretStore;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun confirmed (JLkotlin/coroutines/Continuation;)Ljava/lang/Object;
 	public final fun erase ()V
+	public final fun event (Ljava/lang/String;Ljava/util/Map;)V
+	public static synthetic fun event$default (Lpushroute/core/PushEngine;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)V
 	public final fun getDeviceId ()Ljava/lang/String;
 	public final fun getGroups ()Ljava/util/Set;
 	public final fun getInstallation ()Ljava/lang/String;

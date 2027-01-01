@@ -28,15 +28,15 @@ class PrivacyTest {
         io = backgroundScope.coroutineContext[ContinuationInterceptor]!!, now = { 1_000_000L }, retryDelays = emptyList(), jitter = { 0.0 },
     )
 
-    /** The names in a body, the ones inside an object as `outer.inner`. What the app named (a tag) is `*`. */
+    /** The names in a body, the ones inside an object as `outer.inner`. What the app named (a tag, a property of an event) is `*`. */
     private fun names(body: String?, call: String): List<String> {
         val fields = body?.let(Json::parseObject) ?: return emptyList()
         return fields.flatMap { (key, value) ->
             val inner = Json.asObject(value)
             when {
                 inner == null -> listOf(key)
-                // The tags of the app: their names are the app's.
-                call == "PATCH device/tags" -> listOf("$key.*")
+                // The tags of the app and the properties of its events: their names are the app's.
+                call == "PATCH device/tags" || call == "POST device/events" -> listOf("$key.*")
                 else -> inner.keys.map { "$key.$it" }
             }
         }.sorted()
@@ -60,6 +60,7 @@ class PrivacyTest {
         engine.received("m1")
         engine.opened("m1", "yes")
         engine.outcome("purchase", 9.99, "order-1")
+        engine.event("cart_updated", mapOf("items" to 2))
         engine.inApp(InAppReport("c1", "t1", "pressed", "go"))
         // As fcm does for the live activities and the widgets.
         engine.live("PUT", "device/activity-types/Match", "{}")
@@ -79,6 +80,7 @@ class PrivacyTest {
                 "DELETE device/user" to emptyList(),
                 "PATCH device/tags" to listOf("set.*"),
                 "PATCH device/tags" to listOf("remove"),
+                "POST device/events" to listOf("id", "name", "properties.*"),
                 // The message is the last one opened, which the outcome is credited to.
                 "POST device/outcomes" to listOf("id", "message", "name", "value"),
                 "POST in-app/*/events" to listOf("button", "event", "ticket"),

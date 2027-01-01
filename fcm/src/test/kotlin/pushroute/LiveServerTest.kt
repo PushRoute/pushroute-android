@@ -136,6 +136,16 @@ class LiveServerTest {
         }
     }
 
+    @Test fun `events are counted, and one that is not declared holds nothing`() {
+        Push.track("not_declared")
+        Push.track("cart_updated", mapOf("items" to 2, "gift" to true, "plan" to "pro"))
+        Push.track("cart_updated")
+        assertTrue(runBlocking { Push.synced() })
+        if (!backend.hasEvents) System.err.println("SKIPPED: the server has no events")
+        assumeTrue("the server has no events", backend.hasEvents)
+        eventually("the server counts") { backend.events().optInt("cart_updated") == 2 }
+    }
+
     /** Whatever is in the outbox of the server, of any app: no body of it may make the SDK throw. */
     @Test fun `every body that left for Firebase is read and drawn`() {
         val bodies = Backend.outbox(server)

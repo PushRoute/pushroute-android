@@ -48,6 +48,9 @@ class FakeServer(private val app: String = "app_1", var key: String = "pk_test")
     val received = ArrayList<String>()
     val opened = ArrayList<String>()
     val outcomes = ArrayList<Map<String, Any?>>()
+    val events = ArrayList<Map<String, Any?>>()
+    /** Off, as a server from before the events, or with them off: it answers as to a call that never was. */
+    var hasEvents = true
     /** A server from before the third round has no outcomes. */
     var hasOutcomes = true
     /** One from before the fourth round has no time zones, and refuses the field. */
@@ -122,6 +125,12 @@ class FakeServer(private val app: String = "app_1", var key: String = "pk_test")
                 val body = request.body?.let(Json::parseObject) ?: return refuse(400, "the body")
                 if (!setOf("name", "value", "message", "id").containsAll(body.keys) || !Regex("[A-Za-z0-9_-]{1,64}").matches(body["name"] as String)) return refuse(400, "the body")
                 outcomes += body
+                HttpAnswer(204, "")
+            }
+            hasEvents && call == "POST" to listOf("device", "events") -> {
+                val body = request.body?.let(Json::parseObject) ?: return refuse(400, "the body")
+                if (!setOf("name", "properties", "id").containsAll(body.keys) || !Regex("[A-Za-z0-9_-]{1,64}").matches(body["name"] as String)) return refuse(400, "the body")
+                events += body
                 HttpAnswer(204, "")
             }
             inApp != null && call == "GET" to listOf("in-app") -> HttpAnswer(200, Json.write(inApp))

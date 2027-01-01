@@ -27,8 +27,8 @@ internal data class Report(
 )
 
 /**
- * When an opening, an outcome or something with a message inside the app happened: by the phone's time in seconds ([at]), and
- * by the clock that keeps counting while the phone sleeps ([uptime], milliseconds) together with which start of the phone that
+ * When an opening, an outcome, an event or something with a message inside the app happened: by the phone's time in seconds
+ * ([at]), and by the clock that keeps counting while the phone sleeps ([uptime], milliseconds) together with which start of the phone that
  * clock counts from ([boot]).
  * Null in what an earlier version kept.
  */
@@ -93,6 +93,11 @@ internal sealed class Op(
         override fun fields() = mapOf("name" to outcome, "value" to value, "message" to message, "id" to id) + happened?.fields().orEmpty()
     }
 
+    /** Something that happened in the app, with its details. [id] is made here, so that a try after a lost answer counts once. */
+    class Event(seq: Long, val event: String, val properties: Map<String, TagValue>, val id: String, val happened: Happened?) : Count(seq, "event") {
+        override fun fields() = mapOf("name" to event, "properties" to raw(properties), "id" to id) + happened?.fields().orEmpty()
+    }
+
     /** The message arrived, at [at]: the server asked this device to say so. */
     class Received(seq: Long, val message: String, val at: Long) : Count(seq, "received") {
         override fun fields() = mapOf("message" to message, "at" to at)
@@ -130,6 +135,9 @@ internal sealed class Op(
                 "outcome" -> Outcome(
                     seq, fields.string("name") ?: return null, (fields["value"] as? Number)?.toDouble(), fields.string("message"),
                     fields.string("id") ?: return null, happened(fields),
+                )
+                "event" -> Event(
+                    seq, fields.string("name") ?: return null, Profile.tags(fields["properties"]), fields.string("id") ?: return null, happened(fields),
                 )
                 "received" -> Received(seq, fields.string("message") ?: return null, fields.long("at") ?: return null)
                 "inApp" -> InApp(
@@ -274,6 +282,8 @@ internal data class Kept(
         fun newSecret(): String = hex(32)
 
         fun newOutcomeId(): String = hex(16)
+
+        fun newEventId(): String = hex(16)
 
         private fun hex(bytes: Int): String = ByteArray(bytes).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
