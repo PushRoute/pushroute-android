@@ -48,6 +48,8 @@ class MainActivity : Activity() {
         // With the id of the order, pressing it twice for the same one counts once.
         button("Outcome: a purchase of 12.50") { Push.trackOutcome("purchase", 12.5, "order-" + System.currentTimeMillis() / 60_000); say("purchase told") }
         button("Outcome: a sign-up") { Push.trackOutcome("signup"); say("sign-up told") }
+        // For the journeys of the platform, once its name is declared there.
+        button("Event: the cart changed") { Push.track("cart_updated", mapOf("items" to 2, "gift" to true)); say("event told") }
         // A message inside the app that waits for the event "cart" shows now.
         button("Event: cart") { Push.InApp.trigger("cart") }
         button("Ask for the messages inside the app") { Push.InApp.refresh() }

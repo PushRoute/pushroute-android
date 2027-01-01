@@ -353,6 +353,23 @@ public object Push {
         tell { it.outcome(name, number, id) }
     }
 
+    /**
+     * Something happened in the app, as `cart_updated`, for the journeys of the platform: an event may start one, or be
+     * what it waits for. Without connection it is kept and sent later, with how long ago it happened. One outside the
+     * limits is ignored, with a line in the log.
+     *
+     * @param name up to 64 letters, digits, "_" or "-", as declared in the console of the platform.
+     * @param properties up to 20, with names as the one of the event. Each is a text of up to 256 characters, a number or a
+     *   boolean, and 2 KB in all; one that is null is left out.
+     */
+    @JvmStatic
+    @JvmOverloads
+    public fun track(name: String, properties: Map<String, Any?> = emptyMap()) {
+        // The app may go on writing in its own.
+        val copy = LinkedHashMap(properties)
+        tell { it.event(name, copy) }
+    }
+
     /** The person wants notifications again. This is the app's own switch, apart from the permission of the system. */
     @JvmStatic
     public fun optIn(): Unit = tell { it.optIn() }

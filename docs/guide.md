@@ -291,7 +291,7 @@ Push.addStateListener { state -> show(state) }   // the same without coroutines,
 What is read back (`Push.state`, `Push.User.tags`, `groups`, `id`) has a change as soon as the call that makes it returns.
 Only in the first moment after `initialize`, while the SDK reads its files off the main thread, it is empty, and calls are
 kept and applied in order. `pendingChanges` counts tags, groups, login or logout, an erase, and one more while the
-registration has news; openings and outcomes that wait to be counted are not in it. `login` is `LOGGED_OUT`,
+registration has news; openings, outcomes and events that wait to be counted are not in it. `login` is `LOGGED_OUT`,
 `LOGGING_IN`, `LOGGED_IN`, `LOGGING_OUT` or `REFUSED`.
 
 ### Knowing that the platform has everything
@@ -583,6 +583,33 @@ Without connection, openings and outcomes are kept and sent later in the order t
 of its moment. Up to 500 wait; past that the oldest are dropped. One the server refuses is dropped with a line in the
 log, and not told to the refusal listener. Do not put anything personal in `name` or `id`.
 
+### Events
+
+Something that happened in the app, with its details, for the journeys of the platform: an event may start one, or be what it
+waits for.
+
+```kotlin
+Push.track("cart_updated")
+Push.track("cart_updated", mapOf("items" to 2, "gift" to true, "plan" to "pro"))
+```
+
+**Declare the names first**, in the console of the platform, in Events. One that is not declared is refused, and dropped here with
+a line in the log: `status 400, code unknown_event`.
+
+- `name`, and the name of each property: up to 64 letters, digits, `_` or `-`. Up to 20 properties, each a text of up to 256
+  characters, a number or a boolean, and 2 KB in all. One that is null is left out. An event outside the limits is ignored, with
+  a line in the log.
+- Without connection it is kept and sent later, in order with every other change, and says how long ago it happened. Up to 500
+  events wait, apart from the openings and outcomes; past that the oldest are dropped. Each has an id made by the SDK, so a
+  retry never counts twice.
+- A device may say some 500 events in a day (UTC). Past them the platform answers `429 slow_down`: that event is dropped,
+  and nothing else waits for it.
+- A platform without events, or with them turned off, takes none: they are dropped, and the rest goes on.
+- It is for what people do, and not for each screen or each tap. To count something and credit it to the notification that led to
+  it, use an [outcome](#outcomes).
+- After `eraseData()` events are ignored until the app asks for something again, as outcomes.
+- Do not put anything personal in them.
+
 ### An app that draws its own notifications
 
 An app that reads a message with `PushNotification.parse(message.data)` and draws it, instead of handing it to
@@ -639,7 +666,7 @@ Notifications already on the screen stay there.
 
 Afterwards the SDK sends nothing until the app asks for something again: a tag, a group, a login, `optIn()` or
 `requestPermission()`. That registers a new device, with a new id. Leaving a group, removing a tag, `logout()`,
-`optOut()` and outcomes do not. Do not make such calls at each start for a person who erased their data.
+`optOut()`, outcomes and events do not. Do not make such calls at each start for a person who erased their data.
 
 ### The log
 
@@ -794,7 +821,7 @@ Every change is kept on the device until the platform answers, and goes up in th
 Tags go up as `PATCH`. If a network blocks that method, the tags wait and everything else passes.
 The system ends an app that is not on the screen. While the app is away and a change waits, the SDK leaves a job to the
 system (`PushSyncJob`, the JobScheduler of Android) that sends it once there is a connection, also after the app was
-ended, and goes away; there is none while nothing waits. Openings and outcomes go with it, or at the next start.
+ended, and goes away; there is none while nothing waits. Openings, outcomes and events go with it, or at the next start.
 
 ## What a notification looks like
 
@@ -879,13 +906,14 @@ contacts.
 | That a message arrived (its id) | On arrival, only for the messages that ask for it. | App activity, App interactions |
 | That a notification was opened: the id of the message, and of the button if it was one | Each tap. | App activity, App interactions |
 | An outcome: its name, its value, its id and the id of the last message opened | `trackOutcome`, if the app calls it. | App activity, Other actions; Purchase history if that is what the app tells |
-| How many seconds ago an opening or an outcome happened, measured by the phone since then, not its date and time | When one waited for a connection. | App activity |
+| An event: its name, its properties and a random id | `track`, if the app calls it. | App activity, Other actions; and whatever the app puts in the properties |
+| How many seconds ago an opening, an outcome or an event happened, measured by the phone since then, not its date and time | When one waited for a connection. | App activity |
 | That a message inside the app was shown or closed, and the id of the button pressed | Once for each. | App activity, App interactions |
 | That this device asks for a code for a test device, and nothing more | `testDeviceCode`, if the app calls it, only in a debuggable build. | Not in an app of the store |
 
 Never sent: **what a person writes in a reply**, the names given to `Push.InApp.trigger`, the links and the `data` of a message, what was done in the app
 beyond the above, a notification that was taken away, the location, the contacts, the model of the phone. Do not put
-anything personal in the name or the id of an outcome.
+anything personal in the name or the id of an outcome, nor in an event.
 
 The pictures of a notification are fetched from the addresses in the message, which whoever sent it chose. That
 server sees the IP address and that something called `pushroute-android`, with the version of the SDK, asked, and no id. The platform also sees the

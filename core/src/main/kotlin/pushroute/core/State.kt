@@ -25,7 +25,7 @@ internal data class Report(
 )
 
 /**
- * When an opening or an outcome happened: by the phone's time in seconds ([at]), and by the clock that keeps counting
+ * When an opening, an outcome or an event happened: by the phone's time in seconds ([at]), and by the clock that keeps counting
  * while the phone sleeps ([uptime], milliseconds) together with which start of the phone that clock counts from ([boot]).
  * Null in what an earlier version kept.
  */
@@ -51,6 +51,14 @@ internal sealed class Op {
         val id: String,
         val happened: Happened? = null,
     ) : Op()
+    /** Something that happened in the app, with its details. [id] is made here, so that a try after a lost answer counts once. */
+    data class Event(
+        override val seq: Long,
+        val name: String,
+        val properties: Map<String, TagValue>,
+        val id: String,
+        val happened: Happened? = null,
+    ) : Op()
     /** The message arrived, at [at]: the server asked this device to say so. */
     data class Received(override val seq: Long, val message: String, val at: Long) : Op()
     /** What happened with a message inside the app. */
@@ -59,7 +67,7 @@ internal sealed class Op {
     data class Erase(override val seq: Long) : Op()
 
     /** Something that happened and is only counted: no choice of the person, and nobody waits for it. */
-    val isCount: Boolean get() = this is Opened || this is Received || this is Outcome || this is InApp
+    val isCount: Boolean get() = this is Opened || this is Received || this is Outcome || this is Event || this is InApp
 
     val kind: ChangeKind get() = when (this) {
         is Tags -> ChangeKind.TAGS
@@ -68,7 +76,7 @@ internal sealed class Op {
         is Login -> ChangeKind.LOGIN
         is Logout -> ChangeKind.LOGOUT
         // A kind of its own would break the apps whose `when` names them all; nobody is told of one anyway.
-        is Opened, is Received, is Outcome, is InApp -> ChangeKind.OPENING
+        is Opened, is Received, is Outcome, is Event, is InApp -> ChangeKind.OPENING
         is Erase -> ChangeKind.ERASE
     }
 
@@ -86,7 +94,7 @@ internal sealed class Op {
         is Join -> setOf(group(group))
         is Leave -> setOf(group(group))
         is Login, is Logout -> setOf(USER)
-        is Opened, is Received, is Outcome, is InApp, is Erase -> emptySet()
+        is Opened, is Received, is Outcome, is Event, is InApp, is Erase -> emptySet()
     }
 
     companion object {
@@ -108,7 +116,7 @@ internal data class Profile(
         is Op.Leave -> copy(groups = groups - op.group)
         is Op.Login -> copy(user = op.user)
         is Op.Logout -> copy(user = null)
-        is Op.Opened, is Op.Received, is Op.Outcome, is Op.InApp -> this
+        is Op.Opened, is Op.Received, is Op.Outcome, is Op.Event, is Op.InApp -> this
         is Op.Erase -> Profile()
     }
 
@@ -214,6 +222,8 @@ internal data class Kept(
 
         fun newOutcomeId(): String = hex(16)
 
+        fun newEventId(): String = hex(16)
+
         private fun hex(bytes: Int): String = ByteArray(bytes).also(random::nextBytes).joinToString("") { "%02x".format(it) }
 
         /** Null when the text is not what [toJson] writes: the device then starts again. */
@@ -260,6 +270,9 @@ internal data class Kept(
             // A version of the SDK that does not know it leaves it out, and reads the rest.
             is Op.Outcome -> linkedMapOf<String, Any?>("op" to "outcome", "seq" to op.seq, "name" to op.name, "value" to op.value, "message" to op.message, "id" to op.id) +
                 happenedJson(op.happened)
+            // A version of the SDK that does not know it leaves it out, and reads the rest.
+            is Op.Event -> linkedMapOf<String, Any?>("op" to "event", "seq" to op.seq, "name" to op.name, "properties" to op.properties.mapValues { it.value.raw }, "id" to op.id) +
+                happenedJson(op.happened)
             is Op.InApp -> linkedMapOf("op" to "inApp", "seq" to op.seq, "campaign" to op.report.campaign, "ticket" to op.report.ticket, "event" to op.report.event, "button" to op.report.button)
             is Op.Erase -> linkedMapOf("op" to "erase", "seq" to op.seq)
         }
@@ -286,6 +299,11 @@ internal data class Kept(
                 "opened" -> Op.Opened(seq, fields["message"] as? String ?: return null, fields["button"] as? String, happened(fields))
                 "received" -> Op.Received(seq, fields["message"] as? String ?: return null, fields["at"] as? Long ?: return null)
                 "outcome" -> Op.Outcome(seq, fields["name"] as? String ?: return null, (fields["value"] as? Number)?.toDouble(), fields["message"] as? String, fields["id"] as? String ?: return null, happened(fields))
+                "event" -> {
+                    val properties = LinkedHashMap<String, TagValue>()
+                    for ((key, item) in Json.asObject(fields["properties"]).orEmpty()) properties[key] = TagValue.of(item) ?: continue
+                    Op.Event(seq, fields["name"] as? String ?: return null, properties, fields["id"] as? String ?: return null, happened(fields))
+                }
                 "inApp" -> Op.InApp(
                     seq,
                     InAppReport(

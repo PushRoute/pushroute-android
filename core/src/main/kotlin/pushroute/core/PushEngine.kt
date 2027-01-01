@@ -365,6 +365,34 @@ public class PushEngine(
         wake.trySend(Unit)
     }
 
+    /**
+     * Something happened in the app, with its details: a text, a number, a boolean or a [TagValue] of one of them; one that is
+     * null is left out. Kept until the server hears it, with an id made here so that a try after a lost answer does not
+     * count again. One the server would refuse is ignored.
+     */
+    public fun event(name: String, properties: Map<String, Any?> = emptyMap()) {
+        val known = LinkedHashMap<String, TagValue>()
+        for ((key, value) in properties) known[key] = TagValue.of(value ?: continue) ?: return ignoredEvent(NOT_A_PROPERTY)
+        eventProblem(name, known)?.let { return ignoredEvent(it) }
+        val id = Kept.newEventId()
+        state.update { old -> if (old.blank) old else old.counting { Op.Event(it, name, known, id, happened()) } }
+        wake.trySend(Unit)
+    }
+
+    private fun ignoredEvent(why: String) = PushLog.warn("event ignored: $why")
+
+    /** Null when the event is fine, or why it is not. */
+    private fun eventProblem(name: String, properties: Map<String, TagValue>): String? = when {
+        !messageIds.matches(name) -> "its name has 1 to $MAX_NAME letters, digits, \"_\" or \"-\""
+        properties.size > MAX_PROPERTIES -> "it has at most $MAX_PROPERTIES properties"
+        !properties.keys.all(messageIds::matches) -> "the name of a property has 1 to $MAX_NAME letters, digits, \"_\" or \"-\""
+        properties.values.any { it is TagValue.TextList } -> NOT_A_PROPERTY
+        properties.values.any { it is TagValue.Number && (it.value.isNaN() || it.value.isInfinite()) } -> "a number in a property must be finite"
+        properties.values.any { it is TagValue.Text && length(it.value) > MAX_TEXT } -> "a text in a property has at most $MAX_TEXT characters"
+        Json.write(properties.mapValues { it.value.raw }).toByteArray(Charsets.UTF_8).size > MAX_PROPERTY_BYTES -> "its properties have at most $MAX_PROPERTY_BYTES bytes in all"
+        else -> null
+    }
+
     /** Something happened with a message inside the app. Kept until the server hears it. */
     public fun inApp(report: InAppReport) {
         state.update { old -> if (old.blank) old else old.counting { Op.InApp(it, report) } }
@@ -443,10 +471,13 @@ public class PushEngine(
     }
 
     private fun Kept.counting(op: (Long) -> Op): Kept {
-        if (queue.count { it.isCount } < MAX_COUNTS) return plus(op)
-        PushLog.warn("too many openings and outcomes wait for a connection: the oldest is dropped")
-        val oldest = queue.first { it.isCount }
-        return copy(queue = queue - oldest).plus(op)
+        val all = plus(op)
+        // Events, which an app may say all day long, have a limit of their own: they never take the place of an opening or an outcome.
+        val isEvent = all.queue.last() is Op.Event
+        val alike = queue.filter { it.isCount && (it is Op.Event) == isEvent }
+        if (alike.size < MAX_COUNTS) return all
+        PushLog.warn("too many ${if (isEvent) "events" else "openings and outcomes"} wait for a connection: the oldest is dropped")
+        return all.copy(queue = all.queue - alike.first())
     }
 
     /** The last change waiting, unless it is already on its way. */
@@ -775,6 +806,12 @@ public class PushEngine(
                     body["id"] = op.id
                     call("POST", "device/outcomes", Json.write(body), ago(op.happened))
                 }
+                is Op.Event -> {
+                    val body = linkedMapOf<String, Any?>("name" to op.name)
+                    if (op.properties.isNotEmpty()) body["properties"] = op.properties.mapValues { it.value.raw }
+                    body["id"] = op.id
+                    call("POST", "device/events", Json.write(body), ago(op.happened))
+                }
                 is Op.InApp -> {
                     val body = linkedMapOf<String, Any?>("event" to op.report.event, "ticket" to op.report.ticket)
                     if (op.report.button != null) body["button"] = op.report.button
@@ -798,13 +835,16 @@ public class PushEngine(
                         else old.copy(confirmed = profile ?: old.confirmed.after(op), queue = old.queue.filterNot { it.seq == op.seq })
                     }
                 }
-                Kind.LOST -> lost()
+                // With no code it is a server from before the events, and introducing the device again would not give it them.
+                Kind.LOST -> if (op is Op.Event && code(answer) == null) drop(op, answer) else lost()
                 // The same call just registered with this secret, so it is the proof that is refused.
                 Kind.UNAUTHORIZED -> if (op is Op.Login && code(answer) == null) proofRefused(op, answer) else unauthorized(answer)
                 Kind.BAD_PROOF -> if (op is Op.Login) proofRefused(op, answer) else drop(op, answer)
                 Kind.NOT_THIS_APP -> wrongApp(answer)
                 Kind.INVALID -> drop(op, answer)
-                Kind.LATER -> later(answer)
+                // The device said all the events of its day, and is refused until the day ends: to wait for that would hold
+                // everything else too.
+                Kind.LATER -> if (op is Op.Event && answer.status == 429 && code(answer) == "slow_down") drop(op, answer) else later(answer)
             }
         } catch (_: CannotSendException) {
             // First in the queue for ever, it would keep everything behind it here.
@@ -828,6 +868,7 @@ public class PushEngine(
         }
         when (op) {
             is Op.Outcome -> PushLog.warn("the outcome ${op.name} is dropped: ${why(answer)}")
+            is Op.Event -> PushLog.warn("the event ${op.name} is dropped: ${why(answer)}")
             is Op.Received -> PushLog.warn("the arrival of ${op.message} is dropped: ${why(answer)}")
             is Op.InApp -> PushLog.warn("what happened with a message inside the app is dropped: ${why(answer)}")
             else -> report(op.kind, op.names, answer)
@@ -1006,6 +1047,9 @@ public class PushEngine(
         const val MAX_STRIKES = 2
         const val MAX_COUNTS = 500
         const val MAX_TAGS = 100
+        const val MAX_PROPERTIES = 20
+        const val MAX_PROPERTY_BYTES = 2_048
+        const val NOT_A_PROPERTY = "a property is a text, a number, true or false"
         const val MAX_TEXT = 256
         const val MAX_LIST = 50
         const val MAX_TOKEN = 512

@@ -93,6 +93,9 @@ Push.User.joinGroup("offers")
 // What came of it.
 Push.trackOutcome("purchase", 19.90, id = "order-1234")
 
+// What happened, for the journeys.
+Push.track("cart_updated", mapOf("items" to 2))
+
 // What was tapped.
 Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
 ```
