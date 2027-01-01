@@ -191,6 +191,9 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
         // What came of it.
         Push.trackOutcome("purchase", 19.90, id = "order-1234")
 
+        // What happened, for the journeys.
+        Push.track("cart_updated", mapOf("items" to 2))
+
         // What was tapped.
         Push.Notifications.addClickListener { event -> event.url?.let(router::go) }
     }
@@ -199,6 +202,11 @@ private class Snippets(private val scope: CoroutineScope, private val activity: 
         Push.trackOutcome("signup")
         Push.trackOutcome("purchase", 12.5)
         Push.trackOutcome("purchase", 12.5, id = "order-1234")   // told twice, it counts once
+    }
+
+    fun blockEvents() {
+        Push.track("cart_updated")
+        Push.track("cart_updated", mapOf("items" to 2, "gift" to true, "plan" to "pro"))
     }
 
     fun block23(button: PushButton) {

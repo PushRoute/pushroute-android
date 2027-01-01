@@ -16,6 +16,8 @@ class Backend(private val server: String) {
     val ingest = "$server/ingest"
     val appKey: String
     private val serverKey: String
+    /** False for a server that has no events, or has them off. */
+    val hasEvents: Boolean
 
     init {
         // Through the console, where every device can be asked to confirm what arrives and the outcomes
@@ -25,7 +27,16 @@ class Backend(private val server: String) {
         val made = call("POST", "/console/v1/teams/$team/apps", person, JSONObject().put("id", appId).put("name", "Tests of the Android SDK"))
         call("PATCH", "/console/v1/apps/$appId", person, JSONObject().put("receiptPercent", 100).put("outcomes", JSONArray().put("purchase").put("signup")))
         appKey = made.getString("publicKey")
-        serverKey = made.getString("serverKey")
+        // A later server gives no key with the app: it is asked for apart.
+        serverKey = made.optString("serverKey").ifEmpty {
+            call("POST", "/console/v1/apps/$appId/keys", person, JSONObject().put("name", "Tests").put("role", "fullAccess").put("reason", "The tests of the SDK")).getString("secret")
+        }
+        hasEvents = try {
+            call("PATCH", "/console/v1/apps/$appId", person, JSONObject().put("events", JSONArray().put("cart_updated")))
+            true
+        } catch (_: IllegalStateException) {
+            false
+        }
     }
 
     internal val config get() = Config(appId, appKey, ingest)
@@ -53,6 +64,12 @@ class Backend(private val server: String) {
         } catch (error: IllegalStateException) {
             "the server does not have docs/v3.md yet: ${error.message}"
         }
+    }
+
+    /** How many of each event there were yesterday and today. */
+    fun events(): JSONObject {
+        val today = java.time.LocalDate.now(java.time.ZoneOffset.UTC)
+        return api("GET", "/stats?from=${today.minusDays(1)}&to=$today").optJSONObject("events") ?: JSONObject()
     }
 
     fun stats(id: String): JSONObject = api("GET", "/messages/$id/stats")

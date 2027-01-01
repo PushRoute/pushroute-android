@@ -1089,6 +1089,144 @@ class PushEngineTest {
         assertEquals(setOf("g"), server.device.groups)
     }
 
+    // Events
+
+    @Test fun `an event goes up with its properties and an id of its own`() = runTest {
+        val engine = started()
+        engine.event("signup")
+        engine.event("cart_updated", mapOf("items" to 2, "gift" to true, "plan" to "pro/a\u00f1o", "total" to 9.5, "none" to null, "typed" to TagValue.Text("x")))
+        runCurrent()
+        assertEquals(setOf("name", "id"), server.events[0].keys)
+        assertEquals("cart_updated", server.events[1]["name"])
+        assertEquals(mapOf("items" to 2L, "gift" to true, "plan" to "pro/a\u00f1o", "total" to 9.5, "typed" to "x"), server.events[1]["properties"])
+        assertTrue(Regex("[0-9a-f]{32}").matches(server.events[0]["id"] as String))
+        assertNotEquals(server.events[0]["id"], server.events[1]["id"])
+        assertTrue(server.requests.none { "X-Ago" in it.headers })
+    }
+
+    @Test fun `events wait for a connection, in order, over a restart, and say how long ago they happened`() = runTest {
+        val engine = started()
+        server.offline = true
+        engine.event("first", mapOf("n" to 1, "ok" to true))
+        engine.joinGroup("g")
+        engine.event("second")
+        runCurrent()
+        // It is no change of the person: nobody waits for it.
+        assertEquals(1, engine.now().pendingChanges)
+        pass(2 * 86_400)
+        server.offline = false
+        engine().refresh()
+        runCurrent()
+        assertEquals(listOf("POST device/events", "PUT device/groups/g", "POST device/events"), server.calls.filter { it != "PUT device" })
+        assertEquals(listOf("first", "second"), server.events.map { it["name"] })
+        assertEquals(mapOf("n" to 1L, "ok" to true), server.events[0]["properties"])
+        assertEquals(listOf("172800", "172800"), server.requests.filter { it.call == "POST device/events" }.map { it.headers["X-Ago"] })
+    }
+
+    @Test fun `an event whose answer was lost carries the same id`() = runTest {
+        val engine = started()
+        server.failures += 500
+        engine.event("a", mapOf("n" to 1))
+        runCurrent()
+        engine.refresh()
+        runCurrent()
+        assertEquals(2, server.requests.size)
+        assertEquals(server.requests[0].body, server.requests[1].body)
+        assertEquals(1, server.events.size)
+    }
+
+    /** The device said all the events of its day, and is refused until it ends. */
+    @Test fun `one event too many is left out, and the next outcome still leaves`() = runTest {
+        val engine = started()
+        server.answers += HttpAnswer(429, "{\"code\":\"slow_down\"}", "300")
+        engine.event("one_too_many")
+        engine.outcome("purchase", 3.0)
+        engine.setTags(mapOf("plan" to TagValue.Text("pro")))
+        runCurrent()
+        assertEquals(listOf("POST device/events", "POST device/outcomes", "PATCH device/tags"), server.calls)
+        assertEquals(0, engine.now().pendingChanges)
+        assertEquals(emptyList<RefusedChange>(), refusals)
+
+        // The same number from a machine in between is to wait, as always.
+        server.requests.clear()
+        server.answers += HttpAnswer(429, "<html>", "60")
+        engine.event("kept")
+        engine.outcome("purchase", 3.0)
+        runCurrent()
+        assertEquals(listOf("POST device/events"), server.calls)
+    }
+
+    @Test fun `an event that was not declared is dropped, and the rest goes on`() = runTest {
+        val engine = started()
+        server.answers += HttpAnswer(400, "{\"code\":\"unknown_event\"}")
+        engine.event("invented")
+        engine.joinGroup("g")
+        runCurrent()
+        assertEquals(listOf("POST device/events", "PUT device/groups/g"), server.calls)
+        assertEquals(emptyList<RefusedChange>(), refusals)
+    }
+
+    /** From before the events, or with them off: `404 not_found`, or 404 alone from one with no codes. */
+    @Test fun `a server without events loses them, and nothing else`() = runTest {
+        server.hasEvents = false
+        val engine = started()
+        val id = engine.deviceId
+        for (codes in listOf(true, false)) {
+            server.codes = codes
+            server.requests.clear()
+            engine.event("a")
+            engine.joinGroup("g$codes")
+            runCurrent()
+            assertEquals(listOf("POST device/events", "PUT device/groups/g$codes"), server.calls)
+        }
+        assertEquals(id, engine.deviceId)
+        assertTrue(engine.confirmed(engine.mark().also { runCurrent() }))
+    }
+
+    @Test fun `a device the server lost keeps its events`() = runTest {
+        val engine = started()
+        server.forget()
+        engine.event("a")
+        runCurrent()
+        assertEquals(listOf("a"), server.events.map { it["name"] })
+    }
+
+    @Test fun `an event that cannot be one is ignored`() = runTest {
+        val engine = started()
+        for (name in listOf("", "a b", "compra\u00f1", "push.opened", "x".repeat(65))) engine.event(name)
+        val many = (0..20).associate { "p$it" to it }
+        val heavy = (0 until 9).associate { "p$it" to "x".repeat(256) }
+        for (properties in listOf(many, heavy, mapOf("a b" to 1), mapOf("a" to listOf("x")), mapOf("a" to Double.NaN), mapOf("a" to TagValue.Number(Double.NaN)), mapOf("a" to "x".repeat(257)), mapOf("a" to mapOf("deep" to 1)))) {
+            engine.event("a", properties)
+        }
+        runCurrent()
+        assertEquals(emptyList<String>(), server.calls)
+    }
+
+    /** An app may say events all day long with no connection: openings and outcomes keep their place. */
+    @Test fun `many events do not fill the disk, nor take the place of an outcome`() = runTest {
+        val engine = started()
+        PushLog.level = LogLevel.NONE
+        server.offline = true
+        engine.outcome("purchase")
+        repeat(510) { engine.event("n$it") }
+        runCurrent()
+        PushLog.level = LogLevel.WARN
+        server.offline = false
+        engine.refresh()
+        runCurrent()
+        assertEquals(listOf("purchase"), server.outcomes.map { it["name"] })
+        assertEquals(List(500) { "n${it + 10}" }, server.events.map { it["name"] })
+    }
+
+    @Test fun `an event after an erase stays here`() = runTest {
+        val engine = started()
+        engine.erase()
+        engine.event("after")
+        runCurrent()
+        assertEquals(listOf("DELETE device"), server.calls)
+    }
+
     @Test fun `an arrival waits like the rest, and is said once`() = runTest {
         val engine = started()
         // A server that asks to wait.

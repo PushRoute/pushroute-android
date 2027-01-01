@@ -27,7 +27,7 @@ public data class PushState internal constructor(
     /**
      * Changes the server has not confirmed: of tags, groups and the user, an erase, and
      * one more while the registration (token, language, switch, permission) has news.
-     * Openings and outcomes that wait to be counted are not here.
+     * Openings, outcomes and events that wait to be counted are not here.
      */
     val pendingChanges: Int,
     val login: LoginStatus,

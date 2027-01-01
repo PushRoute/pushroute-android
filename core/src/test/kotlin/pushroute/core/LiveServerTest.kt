@@ -407,7 +407,9 @@ class LiveServerTest {
             assertEquals(200, set, answer.toString())
             appId = id
             appKey = made!!["publicKey"] as String
-            serverKey = made["serverKey"] as String
+            // A later server gives no key with the app: it is asked for apart.
+            serverKey = made["serverKey"] as String?
+                ?: call("POST", "$server/console/v1/apps/$id/keys", mapOf("name" to "Tests", "role" to "fullAccess", "reason" to "The tests of the SDK"), person).second!!["secret"] as String
             loginKey = made["loginKey"] as String
         }
 

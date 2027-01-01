@@ -6,6 +6,12 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 
 ## Unreleased
 
+### Added
+
+- **Events**: `Push.track(name, properties)` says that something happened in the app, for the journeys of the platform, with up to
+  20 properties. It is kept with no connection and counted on the day it happened, and a retry counts once. An event that the
+  platform refuses, or one too many for the day, is dropped with a line in the log, and nothing else waits for it.
+
 ## 0.5.0 (2026-12-30)
 
 ### Another group, in our own repository
