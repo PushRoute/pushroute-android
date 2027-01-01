@@ -9,5 +9,6 @@ check() {
     echo "$file: $size bytes, limit $2"
     [ "$size" -le "$2" ] || { echo "::error::$file is $size bytes, over its limit of $2"; exit 1; }
 }
-check "core/build/libs/core-*[0-9].jar" 262144
-check "fcm/build/outputs/aar/fcm-release.aar" 245760
+check "core/build/libs/core-*[0-9].jar" 294912
+check "fcm/build/outputs/aar/fcm-release.aar" 294912
+check "calls/build/outputs/aar/calls-release.aar" 65536

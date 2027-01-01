@@ -4,17 +4,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import androidx.core.app.RemoteInput
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * What a button that only answers calls: one with no link, or a text written in the
  * notification. The app is told and stays closed. It never opens a screen: since
  * Android 12 a notification may not do that through a receiver. It is also told when the
- * person takes away a notification of a group, so that its summary shows another.
+ * person takes away a notification of a group, so that its summary shows another, and of the arrows of a carousel.
  */
 public class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -23,6 +19,9 @@ public class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
         val notification = Clicks.notification(intent) ?: return
+        if (intent.action == Carousel.ACTION) {
+            return goOn(turns) { if (Carousel.works) Carousel.turn(context, notification, intent.getIntExtra(Carousel.EXTRA_PICTURE, -1)) }
+        }
         // A button may start the app before its own code called `initialize`.
         Push.startFromManifest(context)
         val id = intent.getStringExtra(NotificationDrawer.EXTRA_BUTTON)
@@ -34,22 +33,17 @@ public class NotificationActionReceiver : BroadcastReceiver() {
         Clicks.tell(ClickEvent(notification, button, text))
 
         // The process may have been started only for this, and be stopped as soon as it ends.
-        val pending: PendingResult? = goAsync()
-        // Not the scope of the SDK: an app may not have called `initialize`.
-        scope.launch {
-            try {
-                // First what only this phone has, for a listener that is not there yet.
-                withContext(Dispatchers.IO) { Push.Notifications.saveEarly(context.applicationContext) }
-                Push.synced(WAIT)
-            } finally {
-                pending?.finish()
-            }
+        goOn {
+            // First what only this phone has, for a listener that is not there yet.
+            Push.Notifications.saveEarly(context.applicationContext)
+            waitFor(WAIT) { Push.synced(WAIT) }
         }
     }
 
     /** The system gives 10 seconds. What was not sent by then is kept, and goes later. */
     private companion object {
         const val WAIT = 5_000L
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        /** One at a time, in the order they were pressed. */
+        val turns = Dispatchers.IO.limitedParallelism(1)
     }
 }

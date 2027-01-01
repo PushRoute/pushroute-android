@@ -63,7 +63,7 @@ internal class InAppDialog private constructor(
         fun show(host: Activity, campaign: InAppCampaign, picture: Bitmap?, isNew: Boolean, ended: (InAppButton?) -> Unit): InAppDialog? = try {
             InAppDialog(host, campaign, picture, isNew, ended).also { it.open() }
         } catch (error: RuntimeException) {
-            PushLog.warn("a message inside the app could not be drawn: ${error.javaClass.simpleName}")
+            warn("a message inside the app could not be drawn", error)
             null
         }
     }

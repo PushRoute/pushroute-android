@@ -4,6 +4,7 @@ public final class pushroute/ClickEvent {
 	public final fun getData ()Ljava/util/Map;
 	public final fun getMessageId ()Ljava/lang/String;
 	public final fun getNotification ()Lpushroute/PushNotification;
+	public final fun getPicture ()Lpushroute/PushPicture;
 	public final fun getReplyText ()Ljava/lang/String;
 	public final fun getUrl ()Ljava/lang/String;
 }
@@ -33,6 +34,15 @@ public abstract interface class pushroute/InAppButtonListener {
 
 public abstract interface class pushroute/InAppDisplayListener {
 	public abstract fun shouldShow (Lpushroute/InAppMessage;)Z
+}
+
+public abstract interface class pushroute/LiveActivityDrawer {
+	public abstract fun draw (Landroid/content/Context;Lpushroute/LiveActivity;Landroid/app/Notification$Builder;)Landroid/app/Notification;
+}
+
+public final class pushroute/LiveActivityReceiver : android/content/BroadcastReceiver {
+	public fun <init> ()V
+	public fun onReceive (Landroid/content/Context;Landroid/content/Intent;)V
 }
 
 public abstract interface class pushroute/LogListener {
@@ -97,6 +107,16 @@ public final class pushroute/Push {
 	public static synthetic fun trackOutcome$default (Ljava/lang/String;Ljava/lang/Number;Ljava/lang/String;ILjava/lang/Object;)V
 }
 
+public final class pushroute/Push$Activities {
+	public static final field INSTANCE Lpushroute/Push$Activities;
+	public static final fun follow (Ljava/lang/String;)V
+	public static final fun getArePromoted ()Z
+	public static final fun setDrawer (Lpushroute/LiveActivityDrawer;)V
+	public static final fun show (Ljava/lang/String;)V
+	public static final fun stop (Ljava/lang/String;)V
+	public static final fun unfollow (Ljava/lang/String;)V
+}
+
 public final class pushroute/Push$InApp {
 	public static final field INSTANCE Lpushroute/Push$InApp;
 	public static final fun addButtonListener (Lpushroute/InAppButtonListener;)V
@@ -119,6 +139,12 @@ public final class pushroute/Push$Notifications {
 	public static final fun countOpening (Ljava/lang/String;)V
 	public static final fun countOpening (Ljava/lang/String;Ljava/lang/String;)V
 	public static synthetic fun countOpening$default (Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)V
+	public static final fun createChannel (Landroid/content/Context;Lpushroute/PushChannel;)Z
+	public static final fun createChannelGroup (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z
+	public static final fun createChannelGroup (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Z
+	public static synthetic fun createChannelGroup$default (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Z
+	public static final fun deleteChannel (Landroid/content/Context;Ljava/lang/String;)V
+	public static final fun deleteChannelGroup (Landroid/content/Context;Ljava/lang/String;)V
 	public static final fun getPermission ()Z
 	public static final fun openSettings (Landroid/content/Context;)Z
 	public static final fun removeClickListener (Lpushroute/ClickListener;)V
@@ -147,11 +173,48 @@ public final class pushroute/Push$User {
 	public static final fun setLanguage (Ljava/lang/String;)V
 }
 
+public final class pushroute/PushChannel {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun getBadge ()Z
+	public final fun getBypassDnd ()Z
+	public final fun getDescription ()Ljava/lang/String;
+	public final fun getGroup ()Ljava/lang/String;
+	public final fun getId ()Ljava/lang/String;
+	public final fun getImportance ()Lpushroute/PushImportance;
+	public final fun getLight ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getSound ()Ljava/lang/String;
+	public final fun getVibrates ()Z
+	public final fun getVibration ()Ljava/util/List;
+	public final fun getVisibility ()Lpushroute/PushVisibility;
+	public final fun setBadge (Z)V
+	public final fun setBypassDnd (Z)V
+	public final fun setDescription (Ljava/lang/String;)V
+	public final fun setGroup (Ljava/lang/String;)V
+	public final fun setImportance (Lpushroute/PushImportance;)V
+	public final fun setLight (Ljava/lang/String;)V
+	public final fun setSound (Ljava/lang/String;)V
+	public final fun setVibrates (Z)V
+	public final fun setVibration (Ljava/util/List;)V
+	public final fun setVisibility (Lpushroute/PushVisibility;)V
+}
+
 public final class pushroute/PushFcm {
 	public static final field INSTANCE Lpushroute/PushFcm;
 	public static final fun onMessageReceived (Landroid/content/Context;Lcom/google/firebase/messaging/RemoteMessage;)Z
 	public static final fun onNewToken ()V
 	public static final fun onNewToken (Ljava/lang/String;)V
+}
+
+public final class pushroute/PushImportance : java/lang/Enum {
+	public static final field DEFAULT Lpushroute/PushImportance;
+	public static final field HIGH Lpushroute/PushImportance;
+	public static final field LOW Lpushroute/PushImportance;
+	public static final field MIN Lpushroute/PushImportance;
+	public static final field NONE Lpushroute/PushImportance;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/PushImportance;
+	public static fun values ()[Lpushroute/PushImportance;
 }
 
 public final class pushroute/PushMediaProvider : androidx/core/content/FileProvider {

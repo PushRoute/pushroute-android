@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The channel in the settings of Android, and the screen of a call. An app in another language puts strings with these names in its own resources. -->
+    <string name="pushroute_calls_channel_name">Incoming calls</string>
+    <string name="pushroute_calls_incoming">Incoming call</string>
+    <string name="pushroute_calls_incoming_video">Incoming video call</string>
+    <string name="pushroute_calls_answer">Answer</string>
+    <string name="pushroute_calls_decline">Decline</string>
+
+    <style name="Pushroute.Call" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@android:color/black</item>
+    </style>
+    <style name="Pushroute.Call.Answer" parent="@android:style/Theme.Translucent.NoTitleBar">
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
+</resources>

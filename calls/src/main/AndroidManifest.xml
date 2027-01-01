@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- The call over a locked phone. From Android 14 the store gives it only to apps whose core is calls or alarms, and asks
+         about it in the console of the store. Without it a call shows at the top of the screen, with its buttons. -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+
+    <application>
+        <!-- The call, over a locked phone too, unless the app has a screen of its own. -->
+        <activity
+            android:name="pushroute.calls.CallActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Pushroute.Call"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- What the button that answers opens. An activity, not a receiver: since Android 12 a notification may not start one
+             through it, and the app opens its own from here. -->
+        <activity
+            android:name="pushroute.calls.CallAnswerActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Pushroute.Call.Answer"
+            android:turnScreenOn="true"
+            tools:targetApi="27" />
+
+        <!-- The button that declines, and the notification that went by itself. -->
+        <receiver
+            android:name="pushroute.calls.CallReceiver"
+            android:exported="false" />
+    </application>
+</manifest>

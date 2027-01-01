@@ -9,7 +9,7 @@ plugins {
 allprojects {
     // A domain of ours, also registered as a namespace of Maven Central. The Kotlin package is still `pushroute`: apps import that one.
     group = "dev.pushroute"
-    version = "0.6.0"
+    version = "0.7.0"
 }
 
 // What goes to https://maven.pushroute.dev is staged here first.
@@ -117,7 +117,7 @@ subprojects {
     }
 }
 
-// What a release publishes: both modules, signed. It publishes nothing.
+// What a release publishes: `core` and `fcm`, signed. Not `calls`: the platform does not offer them yet. It publishes nothing.
 tasks.register<Zip>("mavenBundle") {
     val signed = signingKey != null
     doFirst { check(signed) { "A release is signed: set SIGNING_KEY and SIGNING_PASSWORD" } }

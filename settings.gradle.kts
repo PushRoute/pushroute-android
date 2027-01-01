@@ -23,6 +23,8 @@ rootProject.name = "pushroute-android"
 
 // `core` knows nothing about Android, so its tests run in seconds.
 include(":core", ":fcm")
+// Incoming calls. Apart, so that no other app gets its permission, which the store asks about.
+include(":calls")
 
 // The example is an app, not part of the SDK: `./gradlew -Pexample :example:assembleDebug`.
 if (providers.gradleProperty("example").isPresent) include(":example")

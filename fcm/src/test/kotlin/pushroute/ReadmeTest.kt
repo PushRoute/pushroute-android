@@ -30,7 +30,7 @@ class ReadmeTest {
     private fun List<String>.has(block: List<String>) = block.isNotEmpty() && windowed(block.size).any { it == block }
 
     @Test fun `every block of Kotlin is compiled`() {
-        val source = lines(File(root, "fcm/src/test/kotlin/pushroute/ReadmeSnippets.kt").readText())
+        val source = listOf("fcm/src/test/kotlin/pushroute", "calls/src/test/kotlin/pushroute/calls").flatMap { lines(File(root, "$it/ReadmeSnippets.kt").readText()) }
         // The scripts of Gradle are those of an app.
         val all = (blocks("kotlin") + blocks("kotlin", readme)).filterNot { "gradle.kts" in it[0] }
         assertTrue(all.size > 20)
@@ -86,9 +86,10 @@ class ReadmeTest {
             assertTrue(command.toString(), holds)
             assertEquals("ES256", JSONObject(String(decoder.decode(header))).getString("alg"))
             val said = JSONObject(String(decoder.decode(claims)))
-            assertEquals(setOf("sub", "aud", "exp"), said.keys().asSequence().toSet())
+            assertEquals(setOf("sub", "aud", "iat", "exp"), said.keys().asSequence().toSet())
             assertEquals("user-1" to "my-app", said.getString("sub") to said.getString("aud"))
             assertTrue(said.getLong("exp") - System.currentTimeMillis() / 1_000 in 500..601)
+            assertEquals(600, said.getLong("exp") - said.getLong("iat"))
             tried++
         }
         assumeTrue("no node, go nor python3 on this machine", tried > 0)

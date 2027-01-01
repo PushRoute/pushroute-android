@@ -1,6 +1,5 @@
 package pushroute
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -21,6 +20,7 @@ import java.net.URL
 import java.security.MessageDigest
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import kotlin.concurrent.thread
@@ -32,8 +32,12 @@ internal class Media(
     /** The same picture where the system can move it; [picture] is then its first frame. */
     val moving: Uri? = null,
     val largeIcon: Bitmap? = null,
+    /** Of who writes, in a conversation. */
+    val face: Bitmap? = null,
+    /** Two or more pictures of the carousel are in their files: [MediaLoader.page]. */
+    val carousel: Boolean = false,
 ) {
-    val isEmpty: Boolean get() = picture == null && moving == null && largeIcon == null
+    val isEmpty: Boolean get() = picture == null && moving == null && largeIcon == null && face == null && !carousel
 
     companion object { val NONE = Media() }
 }
@@ -57,6 +61,10 @@ internal object MediaLoader {
     const val MAX_PIXELS = 40_000_000L
     private const val MAX_GIF_PIXELS = 16_000_000L
     private const val MAX_SIDE = 1_440
+    private const val PAGE_WIDTH = 800
+    private const val PAGE_HEIGHT = 400
+    /** A picture much longer than the page is not opened whole to cut it. */
+    private const val PAGE_MAX_SIDE = 4_096
     private const val MAX_REDIRECTS = 5
     /** Wider than this, it is a logo and not a face: a circle would cut it. */
     private const val MAX_ROUND_RATIO = 1.5
@@ -67,6 +75,9 @@ internal object MediaLoader {
     private const val IN_APP_WAIT = 2_000L
     private const val IN_APP_FETCH = 30_000L
     private const val KEPT_FOR = 30L * 86_400_000
+
+    /** Many come at a time, but one is opened after another: some formats take much more memory for it than what is shown. */
+    val opening = Semaphore(1)
 
     // Changed only by tests.
     @Volatile var wait = WAIT
@@ -81,12 +92,38 @@ internal object MediaLoader {
 
     /** Blocks for [wait] at most, whatever the servers do. */
     fun load(context: Context, notification: PushNotification): Media {
-        if (notification.image == null && notification.largeIcon == null) return Media.NONE
+        // A conversation has no place for it.
+        val image = notification.image.takeIf { notification.conversation == null }
+        val photo = notification.conversation?.sender?.image
+        val pages = if (Carousel.works && notification.conversation == null) notification.carousel else emptyList()
+        if (image == null && notification.largeIcon == null && photo == null && pages.isEmpty()) return Media.NONE
         val end = System.nanoTime() + wait * 1_000_000
-        val picture = notification.image?.let { start(context, it, end) { file -> picture(context, notification, file) } }
+        val picture = image?.let { start(context, it, end) { file -> picture(context, notification, file) } }
         val icon = notification.largeIcon?.let { start(context, it, end) { file -> largeIcon(context, file) } }
+        val face = photo?.let { start(context, it, end) { file -> largeIcon(context, file) } }
+        val carousel = pages.mapIndexed { index, one -> start(context, one.image, end) { file -> keep(file, page(context, notification, index)) } }
         val drawn = picture?.result(end)
-        return Media(drawn?.first, drawn?.second, icon?.result(end))
+        return Media(drawn?.first, drawn?.second, icon?.result(end), face?.result(end), carousel.count { it.result(end) == true } > 1)
+    }
+
+    /** The file of one picture of a carousel, there while its notification is on the screen: each arrow reads one. */
+    fun page(context: Context, notification: PushNotification, index: Int) = File(folder(context), "${notification.messageId}.$index")
+
+    /** Cut to what the layout shows: the system refuses a notification with large pictures in it. */
+    private fun keep(file: File, to: File): Boolean? {
+        val whole = decode(file) { width, height ->
+            minOf(maxOf(PAGE_WIDTH.toDouble() / width, PAGE_HEIGHT.toDouble() / height), PAGE_MAX_SIDE.toDouble() / maxOf(width, height))
+        } ?: return null
+        val width = minOf(whole.width, PAGE_WIDTH)
+        val height = minOf(whole.height, PAGE_HEIGHT)
+        val cut = Bitmap.createBitmap(whole, (whole.width - width) / 2, (whole.height - height) / 2, width, height)
+        return to.outputStream().use { cut.compress(if (cut.hasAlpha()) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 85, it) }
+    }
+
+    /** The small picture of a live activity, as of a notification. Blocks for [wait] at most. */
+    fun icon(context: Context, address: String): Bitmap? {
+        val end = System.nanoTime() + wait * 1_000_000
+        return start(context, address, end) { file -> largeIcon(context, file) }.result(end)
     }
 
     private fun <T> start(context: Context, address: String, end: Long, read: (File) -> T?): FutureTask<T?> {
@@ -96,7 +133,8 @@ internal object MediaLoader {
                 val folder = folder(context).apply { mkdirs() }
                 file = File.createTempFile("fetch", ".part", folder)
                 download(address, file, end)
-                read(file)
+                if (!opening.tryAcquire(left(end).toLong(), TimeUnit.MILLISECONDS)) throw Refused("out of time")
+                try { read(file) } finally { opening.release() }
             } catch (_: IOException) {
                 null
             } catch (_: RuntimeException) {
@@ -258,7 +296,8 @@ internal object MediaLoader {
     private fun hasClearCorner(bitmap: Bitmap): Boolean {
         val right = bitmap.width - 1
         val bottom = bitmap.height - 1
-        return listOf(0 to 0, right to 0, 0 to bottom, right to bottom).any { (x, y) -> Color.alpha(bitmap.getPixel(x, y)) < 128 }
+        fun isClear(x: Int, y: Int) = Color.alpha(bitmap.getPixel(x, y)) < 128
+        return isClear(0, 0) || isClear(right, 0) || isClear(0, bottom) || isClear(right, bottom)
     }
 
     private fun round(bitmap: Bitmap): Bitmap {
@@ -315,12 +354,12 @@ internal object MediaLoader {
 
     // What is left behind
 
-    /** Moving pictures whose notification is gone, and downloads that the end of a process cut. Reads the disk. */
+    /** Moving pictures and carousels whose notification is gone, and downloads that the end of a process cut. Reads the disk. */
     fun sweep(context: Context) {
         try {
             val files = folder(context).listFiles().orEmpty()
             if (files.isEmpty()) return
-            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val manager = context.notifications ?: return
             val shown = manager.activeNotifications.mapNotNullTo(HashSet()) { it.notification.extras.getString(EXTRA_MESSAGE) }
             val old = System.currentTimeMillis() - SWEEP_AGE
             for (file in files) if (file.nameWithoutExtension !in shown && file.lastModified() < old) file.delete()

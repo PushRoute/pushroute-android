@@ -1,10 +1,8 @@
 package pushroute
 
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
 
@@ -30,12 +28,16 @@ internal object Clicks {
     fun handle(activity: Activity, intent: Intent?) {
         val notification = intent?.let(::notification)
         if (notification == null) {
-            launch(activity)
+            // Of a live activity, or of the shortcut of a conversation, which only have a link.
+            val link = intent?.getStringExtra(LiveDrawer.EXTRA_LINK)
+            if (!(opensLinks(activity) && view(activity, link))) launch(activity)
             return
         }
         val id = intent.getStringExtra(NotificationDrawer.EXTRA_BUTTON)
-        val event = ClickEvent(notification, notification.buttons.firstOrNull { it.id == id })
-        NotificationDrawer.dismiss(activity, notification)
+        val picture = notification.carousel.getOrNull(intent.getIntExtra(Carousel.EXTRA_PICTURE, -1))
+        val event = ClickEvent(notification, notification.buttons.firstOrNull { it.id == id }, picture = picture)
+        // One that stays says so also for a tap. A button is how the person ends it.
+        if (event.button != null || !notification.look.ongoing) NotificationDrawer.dismiss(activity, notification)
         tell(event)
         // A video is for the notification itself: a button does what it says.
         val video = notification.video.takeIf { event.button == null && event.url == null }
@@ -78,29 +80,11 @@ internal object Clicks {
         return start(activity, view)
     }
 
-    private fun start(activity: Activity, view: Intent): Boolean =
-        try {
-            activity.startActivity(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            true
-        } catch (_: ActivityNotFoundException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
+    private fun start(activity: Activity, view: Intent): Boolean = activity.opens(view.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
-    private fun launch(activity: Activity) {
-        val launch = activity.packageManager.getLaunchIntentForPackage(activity.packageName) ?: return
-        try {
-            activity.startActivity(launch)
-        } catch (_: ActivityNotFoundException) {
-            // An app with no screen to open.
-        }
-    }
+    /** Null in an app with no screen to open. */
+    private fun launch(activity: Activity) { activity.packageManager.getLaunchIntentForPackage(activity.packageName)?.let(activity::opens) }
 
     /** What the app said in code, now or in an earlier start, unless the manifest says no. */
-    private fun opensLinks(context: Context): Boolean = (Push.runtime?.opensLinks ?: Runtime.keptOpensLinks(context)) && try {
-        context.packageManager.getApplicationInfo(context.packageName, PackageManager.GET_META_DATA).metaData?.getBoolean(META_OPEN_URLS, true) ?: true
-    } catch (_: PackageManager.NameNotFoundException) {
-        true
-    }
+    private fun opensLinks(context: Context): Boolean = (Push.runtime?.opensLinks ?: Runtime.keptOpensLinks(context)) && context.metaData?.getBoolean(META_OPEN_URLS, true) != false
 }

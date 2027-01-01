@@ -49,7 +49,7 @@ dependencyResolutionManagement {
 ```kotlin
 // app/build.gradle.kts
 plugins { id("com.google.gms.google-services") }
-dependencies { implementation("dev.pushroute:pushroute-fcm:0.6.0") }
+dependencies { implementation("dev.pushroute:pushroute-fcm:0.7.0") }
 ```
 
 The repository needs no account and no token, and every file is [signed](SECURITY.md). For Groovy, see [the guide](docs/guide.md#install).

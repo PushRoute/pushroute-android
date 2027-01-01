@@ -13,7 +13,7 @@ account of your Firebase project loaded in the platform.
 ```kotlin
 // app/build.gradle.kts
 plugins { id("com.google.gms.google-services") }
-dependencies { implementation("dev.pushroute:pushroute-fcm:0.6.0") }
+dependencies { implementation("dev.pushroute:pushroute-fcm:0.7.0") }
 ```
 
 **2. Put `google-services.json`** of your Firebase project, for the app's package name, in the app module.
@@ -56,7 +56,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.pushroute:pushroute-fcm:0.6.0")
+    implementation("dev.pushroute:pushroute-fcm:0.7.0")
 }
 ```
 
@@ -74,7 +74,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'dev.pushroute:pushroute-fcm:0.6.0'
+    implementation 'dev.pushroute:pushroute-fcm:0.7.0'
 }
 ```
 
@@ -175,10 +175,11 @@ importance of a channel cannot be raised once it is made, so choose it in the fi
 
 ```kotlin
 // In Application.onCreate, before Push.initialize.
-NotificationManagerCompat.from(this).createNotificationChannel(
-    NotificationChannelCompat.Builder("messages", NotificationManagerCompat.IMPORTANCE_HIGH).setName("Messages").build(),
-)
+Push.Notifications.createChannel(this, PushChannel("messages", "Messages").apply { importance = PushImportance.HIGH })
 ```
+
+`createChannel` is of 0.7.0. Before it, or if you prefer it, `NotificationManagerCompat` of `androidx.core` makes the same
+channel. The rest of what a channel has is in [Channels](#channels).
 
 The app must target Android 13 (API 33) or later for the permission question to be the app's to show.
 
@@ -242,10 +243,24 @@ Push.initialize(this, appId = "my-app", appKey = "pk_...", baseUrl = "https://ap
 val id: String? = Push.deviceId     // for support; null for the first moment
 ```
 
-Call it in `Application.onCreate`, not in an activity: a message can start the app with no screen. A second call changes
-nothing until the app starts again, but for `opensLinks` (see [Links](#links)); if it asks for another app id, key, address or
+Call it in `Application.onCreate`, not in an activity: a message can start the app with no screen. A second call with the same
+changes nothing until the app starts again, but for `opensLinks` (see [Links](#links)); if it asks for another
 `tokenOnlyWhenAllowed`, the log says so with a warning. An app that calls it later, for example once the person agreed, may do it with a screen showing: the SDK counts the
 screens from the start of the process.
+
+A call with another app id, key or address, as from a menu of the developers that changes the environment, asks that server first:
+
+- **It has that app**: the SDK goes on with it. At another address, or with another key, it is the same device with all it had. Another app
+  id starts from nothing: a new device, with no tags, no groups and nobody logged in, so call `login` again. The device of the app before is
+  erased from its server once the new one has registered the phone. If that server does not answer, the SDK asks it again, each time later, for
+  30 days, and nothing else waits for it. If the manifest names an app too, the one given in code goes on winning in the next starts, until
+  the manifest changes.
+- **It refuses the app id or the key**: the phone goes on being of the app it was of, with its tags, its groups and its person, and the
+  log says why, as an error.
+- **It does not answer**: the same, with a warning. The next call, or the next start, asks it again.
+
+What the app asks for meanwhile waits for that answer, 10 seconds at most, and goes to the app that the phone ends up being of. `eraseData`
+does not wait. A phone that was never of an app goes straight to the one of the last call.
 
 An app with more than one process calls it only in the main one: both would use the same files, and each would undo what the
 other keeps. From Android 9 the log warns of it. An app with a part that runs before the phone is unlocked for the first time
@@ -437,7 +452,8 @@ Push.Notifications.addClickListener { event ->
     event.buttonId        // null when the notification itself was tapped
     event.button          // the button: id, text, url, reply, destructive, icon
     event.replyText       // what the person wrote, for a button that asks for a text
-    event.url             // the link of the message, or the pressed button's own
+    event.picture         // the one of a carousel that was tapped, or null
+    event.url             // the link of the message, or the one of the button or the picture
     event.data            // Map<String, String>
     event.notification    // everything else
 }
@@ -531,6 +547,37 @@ A notification shows unless the listener calls `suppress()` (or `preventDefault(
 with the app closed, it shows. `display()` draws it after all, also later. Called on a background thread, before the
 notification is drawn.
 
+### Channels
+
+From 0.7.0 on. From Android 8 on, each notification belongs to a channel, which decides its sound, its vibration and how
+much it interrupts. The person sees the channels of the app in the settings and may change or turn off each one. A message
+names one in `androidChannel`.
+
+```kotlin
+Push.Notifications.createChannelGroup(context, "shop", "Shop")
+Push.Notifications.createChannel(context, PushChannel("offers", "Offers").apply {
+    description = "What is on sale"
+    group = "shop"
+    importance = PushImportance.HIGH
+    sound = "chime"                          // res/raw/chime; "none" for no sound
+    vibration = listOf(0, 200, 100, 200)     // milliseconds: wait, vibrate, wait...
+    light = "#3366CC"
+    badge = false                            // no dot on the icon of the app
+    visibility = PushVisibility.PRIVATE      // what a locked phone shows
+})
+```
+
+Make them in `Application.onCreate`, each time: a message may start the app with no screen. Before Android 8 both calls do
+nothing and answer false.
+
+**Choose well the first time.** Once a channel is made, Android lets the app change only its name, its description and its
+group, and lower its importance if the person never touched it. The rest is the person's. For another sound, make a channel
+with another id and take the old one away with `deleteChannel(context, id)`; `deleteChannelGroup` takes a group and its channels.
+
+`bypassDnd = true` is for what has to sound in Do Not Disturb, as an alarm. Android does it only once the person gave the app
+access to Do Not Disturb, in a screen of the settings that the app opens (`ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS`), and
+the app has the permission `ACCESS_NOTIFICATION_POLICY` in its manifest. It is the nearest thing to a critical alert of iOS.
+
 ### Clearing the notifications and the badge
 
 ```kotlin
@@ -553,6 +600,15 @@ Push.Notifications.addSilentListener { message -> sync(message.data) }
 
 Add it in `Application.onCreate`. It is called on a background thread and the system gives a few seconds;
 start longer work with WorkManager.
+
+### Widgets
+
+When what the widget of your app shows changes in your backend, it can have it drawn again, with a message that has `refreshWidgets`. There is
+nothing to call and nothing to add: the SDK asks each widget of the app that somebody has on the home screen to update, as the
+system does when its time comes, also one made with Glance. The message brings no content: `onUpdate` of your
+`AppWidgetProvider`, or `provideGlance`, gets it from where it always does. Such a message does not go to the silent listeners.
+
+The SDK looks at whether there is a widget when the app is opened. One placed since then is told the next time.
 
 ### Outcomes
 
@@ -623,6 +679,41 @@ Push.Notifications.countOpening(notification.messageId, button.id)   // or one o
 
 The server counts each device once for a message, however often it is told.
 
+### Live activities
+
+A match, an order or a trip that stays on the screen, also on the lock screen, and that your backend changes by push:
+the counterpart of Live Activities on iOS, started and changed with the same calls of the platform. The platform must
+have them for Android; with an older one nothing shows.
+
+```kotlin
+Push.Activities.follow("Match")      // at every launch: your backend may start the ones of this type here
+Push.Activities.show("match-1")      // a button "Follow this match"
+Push.Activities.stop("match-1")      // off the screen, for good
+```
+
+The SDK draws each as a notification that stays, with the title, the text, the progress, the picture, the colour and the
+buttons that your backend gives, and one more to stop it. A change makes no sound unless your backend says so, and an old one never takes the
+place of a newer one. It goes by itself at its end, or after 12 hours, also if the last push is lost. Whoever swipes it
+away does not see it again.
+
+From Android 16 the system may raise it: first on the lock screen, with a chip in the status bar. That takes a line in **your**
+manifest, which the SDK does not add for you. `Push.Activities.arePromoted` says whether the phone allows it.
+
+```xml
+<uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+```
+
+To draw your own, from the state that your backend sends. Set it in `Application.onCreate`: a push may start the app.
+
+```kotlin
+Push.Activities.setDrawer { context, activity, builder ->
+    builder.setContentTitle("${activity.contentState["home"]} - ${activity.contentState["away"]}").build()   // null: the one of the SDK
+}
+```
+
+A notification with views of your own shows, but Android does not raise it. After the phone starts again an activity
+comes back with its next change.
+
 ### Messages inside the app
 
 Banners, cards and full screens that are written in the console of the platform, for who is using the app, also without
@@ -664,7 +755,12 @@ is one, also after the app was closed. Nothing is left: not the tags, the groups
 tap no listener has had. An app with a language of its own calls `setLanguage` again; that alone registers nothing.
 Notifications already on the screen stay there.
 
-Afterwards the SDK sends nothing until the app asks for something again: a tag, a group, a login, `optIn()` or
+It answers for the app of the last `initialize`. If this phone was a device of another app before, and the server of that one has not
+heard that it is not, erasing does not wait for it: the SDK goes on asking it for up to 30 days since the change, whenever the app runs
+and `initialize` is called, and keeps until then what it needs for that. **A server that answers in none of those days keeps what it had**:
+erase that device from your backend.
+
+Afterwards the SDK sends nothing else until the app asks for something again: a tag, a group, a login, `optIn()` or
 `requestPermission()`. That registers a new device, with a new id. Leaving a group, removing a tag, `logout()`,
 `optOut()`, outcomes and events do not. Do not make such calls at each start for a person who erased their data.
 
@@ -693,8 +789,8 @@ your backend vouches for this login.
   and nowhere else: never in the app, never in a repository.
 - Give the app an endpoint of your own, for who is signed in, that answers a proof **for the user of that session**.
   Never for a user id that comes in the request: that would be the hole the proof is there to close.
-- A proof is a JWT signed with ES256, with the claims `sub` (the user id), `aud` (the app id) and `exp` (at most one
-  hour ahead; ten minutes is plenty).
+- A proof is a JWT signed with ES256, with the claims `sub` (the user id), `aud` (the app id), `iat` (when it is made) and
+  `exp` (at most one hour ahead; ten minutes is plenty). One without `iat` is taken too.
 - The app passes it on with `Push.login(userId, proof)`. The SDK only carries it: it cannot make one and does not check it.
 
 Node, with nothing to install:
@@ -705,7 +801,8 @@ import { sign } from "node:crypto";
 // loginKey: the private login key of the app, the PEM text the platform gave once.
 export function pushProof(userId, appId, loginKey) {
   const part = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const claims = { sub: userId, aud: appId, exp: Math.floor(Date.now() / 1000) + 600 };
+  const now = Math.floor(Date.now() / 1000);
+  const claims = { sub: userId, aud: appId, iat: now, exp: now + 600 };
   const text = part({ alg: "ES256", typ: "JWT" }) + "." + part(claims);
   const signature = sign("sha256", Buffer.from(text), { key: loginKey, dsaEncoding: "ieee-p1363" });
   return text + "." + signature.toString("base64url");
@@ -729,7 +826,8 @@ func pushProof(userID, appID, loginKey string) (string, error) {
 	if !ok {
 		return "", errors.New("the login key is not a P-256 key")
 	}
-	claims, err := json.Marshal(map[string]any{"sub": userID, "aud": appID, "exp": time.Now().Add(10 * time.Minute).Unix()})
+	now := time.Now().Unix()
+	claims, err := json.Marshal(map[string]any{"sub": userID, "aud": appID, "iat": now, "exp": now + 600})
 	if err != nil {
 		return "", err
 	}
@@ -757,7 +855,8 @@ import jwt  # pip install "pyjwt[crypto]"
 
 # login_key: the private login key of the app, the PEM text the platform gave once.
 def push_proof(user_id: str, app_id: str, login_key: str) -> str:
-    claims = {"sub": user_id, "aud": app_id, "exp": int(time.time()) + 600}
+    now = int(time.time())
+    claims = {"sub": user_id, "aud": app_id, "iat": now, "exp": now + 600}
     return jwt.encode(claims, login_key, algorithm="ES256")
 ```
 
@@ -804,7 +903,7 @@ It arrives, but:
 | It shows only once the app opens | `Push.initialize` is not in `Application.onCreate`, or the message has normal priority and the phone slept |
 | The arrival is not counted | Only the share of devices that the platform picks confirms, and only one registered before the message started counts |
 | The tap does nothing | The listener is added in `Application.onCreate`. A button without `url` opens nothing by design |
-| A message after its time | One that Android hands over after `ttlSeconds` is not shown |
+| A message after its time | One that Android hands over after `ttlSeconds` is not shown. The time is the one of the platform, so the clock of the phone may be wrong |
 
 ## Waiting and trying again
 
@@ -848,6 +947,82 @@ newest. Android's own group opens the app on a tap, with no message opened. The 
 newest, and a tap on it opens that one, counts that opening alone and leaves the rest. Those of a channel that makes no sound go in another
 group, as Android does. One alone has no summary. Notifications that the app or another library shows are never in it.
 
+From 0.7.0 on, a message may also say:
+
+| In the message | On the device |
+|---|---|
+| `androidVisibility` | What a locked phone shows: `public`, all of it; `private`, that there is one, which is what Android does if nobody says; `secret`, nothing. |
+| `androidPublicText`, in `content` | What a locked phone shows instead of the title and the text, with `private`. |
+| `androidLines`, in `content` | A list of up to 7 lines, once it is opened. With an `image`, the picture. |
+| `androidOngoing` | A swipe does not take it away, nor a tap; a button of it does. From Android 14 on a person may, with the phone unlocked. |
+| `androidTimeoutSeconds` | It leaves the screen by itself after that, on Android 8 and later. |
+| `androidLocalOnly` | It does not show on the watch. |
+| `androidEventAt` | The time it shows, instead of when it arrived. |
+| `androidSmallIcon` | A drawable of the app, white on transparent, for the status bar. If the app does not have it, the one of the manifest. |
+| `androidTicker`, in `content` | What a screen reader says when it arrives. |
+| `androidVibration`, `androidLight` | Only on Android 7.1 and earlier: from Android 8 on, both belong to the channel. |
+
+A message may have a carousel, or be of a chat: see below. The summary of a group hides what its newest notification hides. An app that draws its own finds all of this in
+`notification.look`. The drawable of `androidSmallIcon` has to be kept, as the icon of a button: see [R8](#r8).
+
+### A carousel of pictures
+
+From 0.7.0 on, a message with `carousel` shows 2 to 5 pictures, one at a time, once it is opened up. Each has its title below and an
+arrow to each side, and there is nothing to do in the app.
+
+- A tap on a picture opens its `url`, or the one of the message if it has none. `event.picture` says which it was.
+- An arrow draws the notification again, with no sound and without starting a screen of the app.
+- The pictures are cut to 2 to 1 and keep the middle: 800 by 400 pixels is enough. They are fetched before the notification
+  shows, in the same 7 seconds as the rest. One that does not come is passed over.
+- With fewer than two of them, on Android 6 and with an earlier SDK, the message shows its `image`, which it always has.
+
+### Messages of a chat
+
+From 0.7.0 on, a message with `conversation` shows who writes, with their photo, and on Android 11 and later goes to the place that
+the system keeps for conversations. There is nothing to do in the app.
+
+- The messages of a conversation go in one notification, the last 8 of them, unless the message has a `collapseId` of its own.
+  `notification.tag` is the same for all of them.
+- A button with `"reply": true` answers there, and what was written stays under the messages.
+- `image` and `androidLines` do not show. The photo of the person does.
+- On Android 11 and later the SDK makes a shortcut of the app for each conversation, which the system asks for. It has the name and the photo, may show
+  in the menu of the app's icon, and opens `url`. They all go when the person logs out, when another one
+  logs in and with `Push.eraseData()`. They take no place from the shortcuts of the app: with no room left, the newest conversation takes the place of the
+  oldest one, and a message with none shows without a shortcut, among the other notifications.
+- It makes no bubbles.
+
+### Before the first unlock
+
+From 0.7.0 on. After a restart, and until the person unlocks the phone once, Android starts only the apps that ask for it. For
+an alarm that cannot wait, send the message with `androidDirectBoot: true`, and add to the app the library of Firebase for it:
+
+```kotlin
+// app/build.gradle.kts, with the BoM of Firebase, which says the version
+implementation("com.google.firebase:firebase-messaging-directboot")
+```
+
+The SDK does the rest: it shows the notification, with no picture. What opens the app waits for the unlock, and so does what
+goes to the platform, such as the arrival. `Application.onCreate` runs then too, so it must not read files or preferences of
+the app before the unlock: `UserManager.isUserUnlocked` says it. An app with a messaging service of its own puts
+`android:directBootAware="true"` in it.
+
+### Texts that the app has
+
+From 0.7.0 on. A message may name a text of the app, in `strings.xml`, instead of saying it, so that each phone shows it in its
+language and the platform needs no translations: `titleKey`, `bodyKey` and `subtitleKey`, with `titleArgs`, `bodyArgs` and
+`subtitleArgs` for what goes into it.
+
+```xml
+<string name="order_title">Your order %s is on its way</string>
+```
+
+`"titleKey": "order_title", "titleArgs": ["7"]` shows "Your order 7 is on its way". The values are texts: use `%s`, or
+`%1$s` and `%2$s`, and never `%d`. A character of the key that a name cannot have here counts as `_`. If the app does not have
+the text, or it takes other values, the one in `content` shows. A text that nothing else uses has to be kept, as the icon of
+a button: see [R8](#r8).
+
+### Once, and not too late
+
 A message that arrives twice is shown once (the SDK remembers the last 100 message ids), and one that
 Android hands over after its time to live is not shown. When the message asks for it, the SDK confirms the
 arrival to the platform; the platform picks which share of devices is asked. Keys the SDK does not know are
@@ -875,15 +1050,15 @@ What works well:
 - `video`: MP4 with H.264, which everything plays.
 - A photo taken by a phone may look turned: the orientation written in the file is not applied. Save it upright.
 
-The file of a moving picture stays in the app's cache folder while its notification is on the screen, and goes the
+The files of a moving picture and of a carousel stay in the app's cache folder while the notification is on the screen, and go the
 next time the app starts or a message arrives. The others are deleted once decoded.
 
 ## What the SDK adds to an app
 
 | | Today | Limit, checked on each change |
 |---|---|---|
-| `core` jar | 217 KB | 256 KB |
-| `fcm` aar | 193 KB | 240 KB |
+| `core` jar | 277 KB | 288 KB |
+| `fcm` aar | 282 KB | 288 KB |
 
 Before R8 shrinks them, and without Firebase, which the app has for its push anyway. `scripts/sizes.sh` checks them after
 `./gradlew assembleRelease`; a change over a limit says so in its pull request and moves it here too.
@@ -902,7 +1077,7 @@ contacts.
 | What | When | In the form |
 |---|---|---|
 | A random device id and secret, made by the SDK. Not the advertising id, not any hardware id. | Every call, and never to another address: a redirection is not followed. | Device or other IDs |
-| The name and the version of the SDK, as `pushroute-android/0.6.0` | Every call. | App info and performance, Other |
+| The name and the version of the SDK, as `pushroute-android/0.7.0` | Every call. | App info and performance, Other |
 | The Firebase push token | Registration: the first start, a change, and once a day at most. | Device or other IDs |
 | That it is Android, the language of the device (or the one the app set), the app's version name, whether notifications are allowed, and whether a screen of the app shows | Registration. | App info and performance, Other |
 | The time zone the phone is set to, as `America/Sao_Paulo`. It is a setting and not a place: the location is never read | Registration, and again when it changes. | App info and performance, Other |
@@ -910,11 +1085,15 @@ contacts.
 | Tags and groups | When the app sets them, and only those. | Whatever the app puts in them |
 | That a message arrived (its id) | On arrival, only for the messages that ask for it. | App activity, App interactions |
 | That a notification was opened: the id of the message, and of the button if it was one | Each tap. | App activity, App interactions |
+| The type of the live activities that the app follows, and the id of each one that shows here or was stopped | `Push.Activities`, at an activity's start and when the person stops it; the types once a day at most. | App activity, App interactions |
+| That there is a widget of the app on the home screen. Not which one, nor what it shows | When it changes, and once a week. Nothing in an app with no widget placed. | App info and performance, Other |
 | An outcome: its name, its value, its id and the id of the last message opened | `trackOutcome`, if the app calls it. | App activity, Other actions; Purchase history if that is what the app tells |
 | An event: its name, its properties and a random id | `track`, if the app calls it. | App activity, Other actions; and whatever the app puts in the properties |
-| How many seconds ago an opening, an outcome or an event happened, measured by the phone since then, not its date and time | When one waited for a connection. | App activity |
+| How many seconds ago an opening, an outcome, an event or something with a message inside the app happened, measured by the phone since then, not its date and time | When one waited for a connection. | App activity |
 | That a message inside the app was shown or closed, and the id of the button pressed | Once for each. | App activity, App interactions |
 | That this device asks for a code for a test device, and nothing more | `testDeviceCode`, if the app calls it, only in a debuggable build. | Not in an app of the store |
+
+For an activity that your backend shares among many people, the phone also tells Firebase, and not the platform, that it listens to it: a topic with the ids of the app and of the activity.
 
 Never sent: **what a person writes in a reply**, the names given to `Push.InApp.trigger`, the links and the `data` of a message, what was done in the app
 beyond the above, a notification that was taken away, the location, the contacts, the model of the phone. Do not put
@@ -933,6 +1112,9 @@ phone does not bring this phone's identity:
   proof until it is sent), the language, the switch, the last push token registered, and the id of the last message
   opened with its moment; whether a registration was ever tried; the time zone last registered, when the groups and tags taken away lately were, and until when the
   server asked to wait. Versions 0.1 and 0.2 read the file of this one, and the other way round.
+- `live.json`: the types of live activities the app follows, and up to 50 activities with the last thing the backend said of each. One for a
+  person also has their user id, and goes from the screen when they leave.
+- `widgets`: whether the platform was told that there is a widget, of which device, and until when that is good.
 - `inapp.json`: the messages inside the app that are for this device, and how many times and when each was shown. Their
   pictures are in the cache, for 30 days.
 - `secret`: the device secret, 32 random bytes that prove to the platform which installation calls. It is
@@ -942,15 +1124,20 @@ phone does not bring this phone's identity:
   after a system restore that brought the file without the key) makes the SDK start again as a new device,
   with the tags and groups it had.
 - `seen`: the ids of the last 100 messages.
+- `clock`: what time it was at the platform in one of its last answers, and what the clocks of the phone said then.
 - `clicks`: up to 10 taps and replies that no listener has had yet, for a week. Encrypted under the same key, and not
   written at all where the keystore fails.
+- `farewells`: only while the server of another app that this one was before has still to erase the device: its address, public key,
+  id and secret, and since when, encrypted as `secret` is. It is told only once the new app has registered the phone. After 30 days without an answer it goes, the next time that the app runs.
+- `chosen-app`: only when `Push.initialize` got another app than the manifest names, and its server did not refuse it: the id, the public key and the address of both.
 - `own-links`: an empty file, there while the last `opensLinks` that the app gave is false.
 
-And in `cacheDir/pushroute/`, the moving pictures of the notifications on the screen.
+And in `cacheDir/pushroute/`, the moving pictures and the carousels of the notifications on the screen. The system keeps a shortcut for each
+conversation, with the name and the photo of who writes, until the person logs out, another one logs in or `Push.eraseData()`.
 
 The platform keeps only a hash of the secret.
 
-`Push.eraseData()` deletes all of it but `seen`, `own-links` and the pictures still on the screen, and leaves a new secret that the
+`Push.eraseData()` deletes all of it but `seen`, `own-links`, `chosen-app`, `farewells` and the pictures still on the screen, and leaves a new secret that the
 platform does not know.
 
 ### The form of the store
@@ -976,18 +1163,55 @@ The same calls do the same on both, but for this:
 
 | | iOS | Android |
 |---|---|---|
-| Names | `onClick`, `onForeground`, `onChangeRefused`, `onLoginProofNeeded`, `addObserver` | `addClickListener`, `addForegroundListener`, `addRefusalListener`, `setLoginProofProvider`, `addStateListener` |
+| Names | `onClick`, `onForeground`, `onChangeRefused`, `addObserver` | `addClickListener`, `addForegroundListener`, `addRefusalListener`, `addStateListener` |
 | A tap opens the link by itself | Only with `opensLinks: true` | Unless `opensLinks = false` |
+| `initialize` again with other options | Taken at once | `opensLinks` at once; `tokenOnlyWhenAllowed` in the next start |
 | `eraseData()` | Waits for the server, and throws when it cannot be reached | Returns at once, and the server is told when there is a connection |
 | `deviceId` after it | `nil` | The id the next device will have |
 | A refused login | Shows as the user, with `.needsProof` | Shows as nobody, with `REFUSED` |
 | A reply before there is a handler | Waits as long as the process lives | Waits for a week, encrypted, also if the process ends |
-| Silent messages | To `onSilent` | To `addSilentListener` |
-| Live Activities | `Push.Activities` | There are none: a silent message that updates an ongoing notification of the app |
+| Silent messages | To `onSilent`, without `collapseId` | To `addSilentListener` |
+| Live activities | `Push.LiveActivities`, or `Push.Activities`; a widget of the app draws them | `Push.Activities`, from 0.7.0 on; the SDK draws them, or the app with `setDrawer` |
+| Widgets drawn again | The app adds `.pushHandler` to them; before iOS 26 the message wakes the app | The message wakes the app: nothing to add |
+| A carousel | An extension of the app shows it, from the SDK | The SDK shows it: nothing to add |
 | `setBadge` | Sets the number on the icon | Does nothing and answers false: the launcher counts the notifications on the screen |
 | What is read back right after `initialize` | What the last launch left | Nothing for a moment, while the files are read |
 
+And a message says some things that only one of them can do. What does nothing is ignored: the rest of the message shows.
+
+| In the message | iOS | Android |
+|---|---|---|
+| `largeIcon`, `color`, `androidChannel` | Nothing | The picture beside the texts, the accent and the channel |
+| `audio` | A sound to play inside the notification | Nothing |
+| `category`, `iosInterruptionLevel`, `iosRelevanceScore` | The buttons of the app's own, how much it interrupts and its place in the summary | Nothing |
+| `subtitle` | A line below the title | Beside the name of the app |
+| `video` | Plays inside the notification | Shows the `image`; a tap opens the video, if the message has no `url` |
+| `"destructive": true` in a button | Red | As the rest |
+| `badge` | The number on the icon; 0 takes it away | The number that the notification adds, in launchers that show one; 0 does nothing |
+| `sound` | A file of the app | From Android 8 on, the sound is the one of the channel |
+
 ## From an earlier version
+
+### 0.7.0
+
+**First, see that the code and the manifest name the same app.** 0.6.0 took the first app id, key and address that it got in each start, and
+ignored the others with a warning in the log. An app whose manifest is right and whose JavaScript, Dart or Kotlin names another app, or
+another key, worked all the same. Now what the code says wins, once its server says that it has that app: **if it exists, the phones move to it, as
+new devices**, and leave the other. If its server refuses it, or does not answer, the phone goes on as it was and the log says so. Look in the log of
+0.6.0 for "initialize was called again with another app id, key or address", and correct that before you update. More in
+[Setting up](#setting-up).
+
+The rest is the same: every call of 0.6.0 is there, and what it kept on the phone is still good. New:
+
+- `Push.Activities`: [live activities](#live-activities).
+- More looks of a notification, that the message says: see [What a notification looks like](#what-a-notification-looks-like).
+- Messages with `androidDirectBoot` show [before the first unlock](#before-the-first-unlock).
+- Texts of the app by their key: see [Texts that the app has](#texts-that-the-app-has).
+- `Push.Notifications.createChannel` and the calls next to it: see [Channels](#channels).
+- The backend can have [the widgets](#widgets) of the app drawn again.
+- [A carousel of pictures](#a-carousel-of-pictures) and [messages of a chat](#messages-of-a-chat).
+
+Every change is in [CHANGELOG.md](../CHANGELOG.md).
 
 ### 0.6.0
 

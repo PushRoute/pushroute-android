@@ -8,6 +8,7 @@ import android.app.RemoteInput
 import android.content.Intent
 import android.os.Bundle
 import android.os.Looper
+import android.os.UserManager
 import java.io.File
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -55,6 +56,34 @@ class ReceiverTest {
         assertEquals(0, shadowOf(manager).size())
     }
 
+    /** A message may go to many phones, and none of them may ring. */
+    @Test fun `a call is only what comes as one, and never a message with that in its data`() {
+        val rung = ArrayList<String>()
+        PushDoor.calls = { _, call -> rung.add(call) }
+        try {
+            arrive(message("""{"id":"m7"}""", "call" to "ring"))
+            assertTrue(rung.isEmpty())
+            assertEquals("Hi", shown("m7")!!.extras.getString(Notification.EXTRA_TITLE))
+            assertTrue(arrive(mapOf("call" to "c")))
+            assertEquals(listOf("c"), rung)
+        } finally {
+            PushDoor.calls = null
+        }
+        // Without the library of the calls it is a message of the app.
+        assertFalse(arrive(mapOf("call" to "c")))
+    }
+
+    @Test fun `before the first unlock it is shown, once, and nothing waits for the server`() {
+        shadowOf(app.getSystemService(Context.USER_SERVICE) as UserManager).setUserUnlocked(false)
+        val data = message("""{"id":"m9","receipt":true}""")
+        assertTrue(arrive(data))
+        assertEquals("Hi", shown("m9")!!.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(File(app.createDeviceProtectedStorageContext().noBackupFilesDir, "pushroute/seen").readLines().contains("m9"))
+        manager.cancelAll()
+        assertTrue(arrive(data))
+        assertEquals(0, shadowOf(manager).size())
+    }
+
     @Test fun `a message of somebody else is left to the app`() {
         assertFalse(arrive(mapOf("title" to "Hi", "body" to "there")))
         assertFalse(arrive(mapOf("push" to "{{{")))
@@ -65,6 +94,31 @@ class ReceiverTest {
 
     @Test fun `a message handed over after its time is not shown`() {
         assertTrue(arrive(message("""{"id":"m1"}"""), sentAt = now - 120_000, life = 60))
+        assertEquals(0, shadowOf(manager).size())
+    }
+
+    /** The phone starts the SDK, and the platform says that it is [ahead] of it. */
+    private fun startAgain(ahead: Long) {
+        Push.shutdown()
+        val transport = RecordingTransport().apply { date = now + ahead }
+        Push.start(app, testConfig, transport, FakePlatform())
+        Push.User.addTag("ahead", ahead.toDouble())
+        eventually("the platform answers") { "PATCH device/tags" in transport.calls && Push.state.value.pendingChanges == 0 }
+    }
+
+    @Test fun `a phone six minutes ahead shows a message with a life of five`() {
+        startAgain(ahead = -360_000)
+        assertTrue(arrive(message("""{"id":"m1"}"""), sentAt = now - 360_000, life = 300))
+        assertEquals("Hi", shown("m1")!!.extras.getString(Notification.EXTRA_TITLE))
+        assertTrue(arrive(message("""{"id":"m2"}"""), sentAt = now - 720_000, life = 300))
+        assertNull(shown("m2"))
+    }
+
+    @Test fun `a phone two days behind does not show a message after its time, also with the SDK not started`() {
+        startAgain(ahead = 2 * 86_400_000L)
+        assertTrue(arrive(message("""{"id":"m1"}"""), sentAt = now, life = 3_600))
+        Push.shutdown()
+        assertTrue(arrive(message("""{"id":"m2"}"""), sentAt = now, life = 3_600))
         assertEquals(0, shadowOf(manager).size())
     }
 

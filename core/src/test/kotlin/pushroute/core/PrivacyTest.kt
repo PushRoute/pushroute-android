@@ -47,6 +47,7 @@ class PrivacyTest {
         .replace(Regex("^(PUT|DELETE) device/groups/.+"), "$1 device/groups/*")
         .replace(Regex("^POST messages/[^/]+/"), "POST messages/*/")
         .replace(Regex("^POST in-app/[^/]+/"), "POST in-app/*/")
+        .replace(Regex("^(PUT|DELETE) device/(activities|activity-types)/.+"), "$1 device/$2/*")
 
     @Test fun `what is sent is what the README says, and nothing else`() = runTest {
         server.validProofs += "proof-1"
@@ -61,6 +62,11 @@ class PrivacyTest {
         engine.outcome("purchase", 9.99, "order-1")
         engine.event("cart_updated", mapOf("items" to 2))
         engine.inApp(InAppReport("c1", "t1", "pressed", "go"))
+        // As fcm does for the live activities and the widgets.
+        engine.live("PUT", "device/activity-types/Match", "{}")
+        engine.live("PUT", "device/activities/m1", """{"follow":true}""")
+        engine.live("DELETE", "device/activities/m1", null)
+        engine.live("PUT", "device/widgets", """{"widgets":true}""")
         engine.leaveGroup("offers")
         engine.removeTags(setOf("level"))
         engine.logout()
@@ -69,6 +75,7 @@ class PrivacyTest {
         val sent = server.requests.map { request -> shape(request.call) to names(request.body, request.call) }.distinct().sortedBy { it.first }
         assertEquals(
             listOf(
+                "DELETE device/activities/*" to emptyList(),
                 "DELETE device/groups/*" to emptyList(),
                 "DELETE device/user" to emptyList(),
                 "PATCH device/tags" to listOf("set.*"),
@@ -80,8 +87,11 @@ class PrivacyTest {
                 "POST messages/*/opened" to listOf("button"),
                 "POST messages/*/received" to emptyList(),
                 "PUT device" to listOf("allowed", "appVersion", "language", "platform", "timezone", "token"),
+                "PUT device/activities/*" to listOf("follow"),
+                "PUT device/activity-types/*" to emptyList(),
                 "PUT device/groups/*" to emptyList(),
                 "PUT device/user" to listOf("proof", "user"),
+                "PUT device/widgets" to listOf("widgets"),
             ),
             sent,
         )

@@ -1,0 +1,56 @@
+public final class pushroute/calls/CallActivity : android/app/Activity {
+	public fun <init> ()V
+}
+
+public final class pushroute/calls/CallAnswerActivity : android/app/Activity {
+	public fun <init> ()V
+}
+
+public final class pushroute/calls/CallReceiver : android/content/BroadcastReceiver {
+	public fun <init> ()V
+	public fun onReceive (Landroid/content/Context;Landroid/content/Intent;)V
+}
+
+public final class pushroute/calls/PushCall {
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCallerHandle ()Ljava/lang/String;
+	public final fun getCallerImage ()Ljava/lang/String;
+	public final fun getCallerName ()Ljava/lang/String;
+	public final fun getData ()Ljava/util/Map;
+	public final fun getId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public final fun isVideo ()Z
+	public final fun toMap ()Ljava/util/Map;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class pushroute/calls/PushCallEnd : java/lang/Enum {
+	public static final field ANSWERED Lpushroute/calls/PushCallEnd;
+	public static final field DECLINED Lpushroute/calls/PushCallEnd;
+	public static final field ENDED Lpushroute/calls/PushCallEnd;
+	public static final field FAILED Lpushroute/calls/PushCallEnd;
+	public static final field UNANSWERED Lpushroute/calls/PushCallEnd;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lpushroute/calls/PushCallEnd;
+	public static fun values ()[Lpushroute/calls/PushCallEnd;
+}
+
+public final class pushroute/calls/PushCalls {
+	public static final field INSTANCE Lpushroute/calls/PushCalls;
+	public static final fun answer (Landroid/app/Activity;Lpushroute/calls/PushCall;)V
+	public static final fun callOf (Landroid/content/Intent;)Lpushroute/calls/PushCall;
+	public static final fun canUseFullScreen (Landroid/content/Context;)Z
+	public static final fun decline (Lpushroute/calls/PushCall;)V
+	public static final fun ended (Ljava/lang/String;)V
+	public static final fun isRinging (Lpushroute/calls/PushCall;)Z
+	public static final fun openFullScreenSettings (Landroid/content/Context;)Z
+	public static final fun start (Landroid/content/Context;Lpushroute/calls/PushCallsListener;)V
+	public static final fun start (Landroid/content/Context;Lpushroute/calls/PushCallsListener;Ljava/lang/Class;)V
+	public static synthetic fun start$default (Landroid/content/Context;Lpushroute/calls/PushCallsListener;Ljava/lang/Class;ILjava/lang/Object;)V
+}
+
+public abstract interface class pushroute/calls/PushCallsListener {
+	public abstract fun onAnswered (Landroid/app/Activity;Lpushroute/calls/PushCall;)V
+	public abstract fun onEnded (Lpushroute/calls/PushCall;Lpushroute/calls/PushCallEnd;)V
+}
+

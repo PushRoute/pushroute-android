@@ -113,10 +113,36 @@ public class JavaApiTest {
         Push.Notifications.countOpening("m1");
         Push.Notifications.countOpening("m1", "b1");
 
+        PushChannel channel = new PushChannel("offers", "Offers");
+        channel.setDescription("What is on sale");
+        channel.setImportance(PushImportance.HIGH);
+        channel.setGroup("shop");
+        channel.setSound("none");
+        channel.setVibrates(true);
+        channel.setVibration(Arrays.asList(0L, 200L));
+        channel.setLight("#112233");
+        channel.setBadge(false);
+        channel.setVisibility(PushVisibility.PUBLIC);
+        channel.setBypassDnd(false);
+        assertTrue(Push.Notifications.createChannelGroup(app, "shop", "Shop"));
+        assertTrue(Push.Notifications.createChannelGroup(app, "shop", "Shop", "Of the shop"));
+        assertTrue(Push.Notifications.createChannel(app, channel));
+        Push.Notifications.deleteChannel(app, "offers");
+        Push.Notifications.deleteChannelGroup(app, "shop");
+
         Activity activity = Robolectric.buildActivity(Activity.class).setup().get();
         List<Boolean> answers = new ArrayList<>();
         Push.Notifications.requestPermission(activity, answers::add);
         Push.Notifications.openSettings(activity);
+
+        Push.Activities.follow("Match");
+        Push.Activities.unfollow("Match");
+        Push.Activities.show("m1");
+        Push.Activities.stop("m1");
+        LiveActivityDrawer drawer = (context, live, builder) -> live.isEnded() ? null : builder.build();
+        Push.Activities.setDrawer(drawer);
+        Push.Activities.setDrawer(null);
+        boolean promoted = Push.Activities.getArePromoted();
 
         Push.InApp.trigger("cart");
         Push.InApp.pause();

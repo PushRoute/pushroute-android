@@ -17,4 +17,14 @@
     <!-- What TalkBack says of the button that closes a message inside the app. An app that is in
          another language puts a string with this name in its own resources. -->
     <string name="pushroute_inapp_close">Close</string>
+
+    <!-- Live activities: their channel in the settings of Android, the button that ends one, and one with no news. -->
+    <string name="pushroute_live_channel_name">Live updates</string>
+    <string name="pushroute_live_stop">Stop</string>
+    <string name="pushroute_live_stale">Out of date</string>
+
+    <!-- The arrows of a carousel, as a screen reader says them, and the person who answers in a conversation. -->
+    <string name="pushroute_previous">Previous picture</string>
+    <string name="pushroute_next">Next picture</string>
+    <string name="pushroute_you">You</string>
 </resources>

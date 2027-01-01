@@ -136,6 +136,34 @@ class MediaTest {
         }
     }
 
+    @Test fun `pictures are opened one after another`() {
+        val icon = server.file("/i.png", "image/png", Pictures.png(100, 100))
+        MediaLoader.wait = 600
+        // Another one is being opened.
+        MediaLoader.opening.acquire()
+        try {
+            assertNull(show("""{"id":"m1","largeIcon":"$icon"}""").getLargeIcon())
+            // The one that waited gives up as the notification does, a moment before or after.
+            eventually("nothing is left of it") { leftovers().isEmpty() }
+        } finally {
+            MediaLoader.opening.release()
+        }
+        again()
+        MediaLoader.wait = 25_000
+        assertNotNull(show("""{"id":"m1","largeIcon":"$icon"}""").getLargeIcon())
+        assertEquals("one that fails leaves its place too", 1, MediaLoader.opening.availablePermits())
+    }
+
+    @Test fun `a page of a carousel that is out of all measure is not opened whole`() {
+        val long = server.file("/long.png", "image/png", Pictures.png(800, 20_000))
+        val usual = server.file("/usual.png", "image/png", Pictures.png(1_600, 800))
+        val push = """{"id":"m1","carousel":[{"image":"$usual"},{"image":"$long"}]}"""
+        MediaLoader.wait = 25_000
+        show(push)
+        val pages = List(2) { index -> android.graphics.BitmapFactory.decodeFile(MediaLoader.page(app, PushNotification.parse(message(push))!!, index).path) }
+        assertEquals(listOf(800 to 400, 163 to 400), pages.map { it.width to it.height })
+    }
+
     @Test fun `a picture inside the app that is slow is not waited for, and is there the next time`() {
         val bytes = Pictures.png(100, 100)
         val slow = server.at("/slow") { out ->

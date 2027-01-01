@@ -6,6 +6,7 @@ import kotlin.coroutines.ContinuationInterceptor
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -442,6 +443,47 @@ class PushEngineTest {
         assertEquals(listOf("POST messages/m1/opened -"), ago())
     }
 
+    @Test fun `what happened with a message inside the app says how long ago too`() = runTest {
+        fun said() = server.requests.filter { it.call == "POST in-app/c1/events" }.map { it.headers["X-Ago"] }
+        fun report(event: String) = InAppReport("c1", "t1", event, null)
+        val engine = started()
+        engine.inApp(report("shown"))
+        runCurrent()
+        assertEquals(listOf<String?>(null), said())
+        server.requests.clear()
+        server.offline = true
+        engine.inApp(report("closed"))
+        runCurrent()
+        pass(3_600)
+        engine.refresh()
+        runCurrent()
+        pass(60)
+        server.offline = false
+        // In another run too.
+        engine().also { it.refresh() }
+        runCurrent()
+        assertEquals(listOf<String?>("3660"), said())
+
+        // As an earlier version kept it, and one that waited for longer than the platform takes.
+        server.requests.clear()
+        server.offline = true
+        val next = engine()
+        next.inApp(report("pressed"))
+        runCurrent()
+        val kept = file.readText()
+        file.writeText(kept.replace(Regex(""","at":\d+,"uptime":\d+,"boot":"1""""), ""))
+        assertFalse(file.readText().contains("uptime"))
+        pass(600)
+        server.offline = false
+        engine().also { it.refresh() }
+        runCurrent()
+        file.writeText(kept)
+        pass(7_776_001)
+        engine().also { it.refresh() }
+        runCurrent()
+        assertEquals(listOf<String?>(null, null), said())
+    }
+
     // Without connection
 
     @Test fun `changes made without connection go up later, in the order they were made`() = runTest {
@@ -638,11 +680,14 @@ class PushEngineTest {
         engine.login("user-1", "proof-1")
         runCurrent()
         val id = engine.deviceId
+        val installation = engine.installation
 
         server.forget()
         server.requests.clear()
         engine.setTags(mapOf("b" to text("2")))
         runCurrent()
+        assertTrue(engine.installation != installation, "what other parts told the server is gone too")
+        assertEquals(engine.installation, engine().installation, "also in the next run")
 
         assertEquals(
             listOf("PATCH device/tags", "PUT device", "PATCH device/tags", "PUT device/groups/g1", "PUT device/groups/g2", "PUT device/user"),
@@ -653,6 +698,49 @@ class PushEngineTest {
         assertEquals(setOf("g1", "g2"), server.device.groups)
         assertEquals("user-1", server.device.user)
         assertEquals("token-1", server.device.token)
+    }
+
+    @Test fun `a device lost for the calls of the other parts is introduced again, and once in an hour`() = runTest {
+        val register = "PUT device"
+        for (call in listOf("device/widgets", "device/calls", "device/activity-types/Order")) {
+            pass(3_600)
+            val engine = started()
+            engine.setTags(mapOf("a" to text("1")))
+            runCurrent()
+            val id = engine.deviceId
+            val installation = engine.installation
+            server.forget()
+            server.requests.clear()
+            assertEquals(null, engine.live("PUT", call, "{}"))
+            runCurrent()
+            assertEquals(listOf("PUT $call", register, "PATCH device/tags"), server.calls)
+            assertEquals(id, engine.deviceId)
+            assertTrue(engine.installation != installation)
+            assertEquals(mapOf("a" to "1"), server.device.tags)
+
+            // One that never knows it: each part tells again, and there it stops.
+            repeat(5) {
+                server.forget()
+                assertEquals(null, engine.live("PUT", call, "{}"))
+                runCurrent()
+            }
+            assertEquals(1, server.calls.count { it == register })
+            pass(3_600)
+            assertEquals(null, engine.live("PUT", call, "{}"))
+            runCurrent()
+            assertEquals(2, server.calls.count { it == register })
+        }
+    }
+
+    @Test fun `two calls that hear at once that the device is lost introduce it once`() = runTest {
+        val engine = started()
+        server.forget()
+        // While the answer to the first is on its way, the second hears it too.
+        server.during = { backgroundScope.launch { engine.live("PUT", "device/calls", "{}") } }
+        engine.live("PUT", "device/widgets", "{}")
+        runCurrent()
+        assertEquals(1, server.calls.count { it == "PUT device" })
+        assertTrue(engine.statusNow.isRegistered)
     }
 
     @Test fun `a lost device whose proof expired asks the app for a new one`() = runTest {
@@ -669,6 +757,61 @@ class PushEngineTest {
         runCurrent()
         assertEquals("user-1", server.device.user)
         assertEquals(setOf("g"), server.device.groups)
+    }
+
+    @Test fun `the proof of a login that was taken is kept, and the next start logs in again with it`() = runTest {
+        server.validProofs += "proof-1"
+        val first = started()
+        first.login("user-1", "proof-1")
+        runCurrent()
+
+        server.forget()
+        server.requests.clear()
+        val next = engine()
+        next.joinGroup("h")
+        runCurrent()
+        assertEquals("user-1", server.device.user)
+        assertEquals(setOf("h"), server.device.groups)
+        assertEquals(LoginStatus.LOGGED_IN, next.statusNow.login)
+    }
+
+    @Test fun `a login made without connection is sent by the next start with its own proof`() = runTest {
+        server.validProofs += "proof-1"
+        val first = started()
+        server.offline = true
+        first.login("user-1", "proof-1")
+        runCurrent()
+
+        val second = engine()
+        second.refresh()
+        runCurrent()
+        assertEquals("user-1", second.userId)
+        assertEquals(LoginStatus.LOGGING_IN, second.statusNow.login)
+
+        server.offline = false
+        val third = engine()
+        third.refresh()
+        runCurrent()
+        assertEquals("user-1", server.device.user)
+        assertEquals(LoginStatus.LOGGED_IN, third.statusNow.login)
+    }
+
+    @Test fun `a login that waits without a proof takes the one the app gives, whatever came after it`() = runTest {
+        server.validProofs += "proof-1"
+        val first = started()
+        first.login("user-1", "proof-1")
+        runCurrent()
+        server.forget()
+
+        val next = engine()
+        // The server says that it lost the device while the opening of a message waits behind the login.
+        next.opened("m1")
+        server.during = { server.during = { next.login("user-1", "proof-1") } }
+        runCurrent()
+        assertEquals("user-1", server.device.user)
+        assertEquals(LoginStatus.LOGGED_IN, next.statusNow.login)
+        assertEquals(listOf("m1"), server.opened)
+        assertEquals(emptyList<RefusedChange>(), refusals)
     }
 
     @Test fun `a server that keeps losing the device is not asked for ever`() = runTest {
@@ -1589,7 +1732,7 @@ class PushEngineTest {
         engine.setTags(mapOf("note" to text("x")))
         runCurrent()
         assertEquals(
-            setOf("deviceId", "optedIn", "language", "tags", "groups", "user", "proof", "queue", "nextSeq", "report", "reportedAt", "blank", "lastOpened", "lastOpenedAt", "timezoneRefusedAt", "waitUntil", "removedAt", "waitingUser", "appId", "baseUrl", "asked"),
+            setOf("deviceId", "optedIn", "language", "tags", "groups", "user", "proof", "queue", "nextSeq", "report", "reportedAt", "blank", "lastOpened", "lastOpenedAt", "timezoneRefusedAt", "waitUntil", "removedAt", "waitingUser", "appId", "baseUrl", "appKey", "asked", "registration", "known"),
             Json.parseObject(file.readText())!!.keys,
         )
     }

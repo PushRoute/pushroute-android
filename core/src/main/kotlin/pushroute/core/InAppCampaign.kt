@@ -1,7 +1,6 @@
 package pushroute.core
 
 import java.io.File
-import java.io.IOException
 import pushroute.InAppButton
 import pushroute.InAppMessage
 import pushroute.PushNotification
@@ -50,11 +49,10 @@ public class InAppCampaign private constructor(
     internal companion object {
         /** Far more than the server takes. */
         private const val MAX_TEXT = 16 * 1024
-        private val color = Regex("#[0-9A-Fa-f]{6}")
 
         fun of(value: Any?): InAppCampaign? {
             val fields = Json.asObject(value) ?: return null
-            fun text(key: String): String? = (fields[key] as? String)?.takeIf { it.length <= MAX_TEXT }
+            fun text(key: String): String? = fields.string(key)?.takeIf { it.length <= MAX_TEXT }
             fun number(key: String, default: Long?, range: LongRange): Long? = (fields[key] as? Number)?.toLong()?.coerceIn(range) ?: default
             val form = when (fields["form"]) {
                 "banner" -> InAppMessage.Form.BANNER
@@ -67,17 +65,17 @@ public class InAppCampaign private constructor(
                 "bottom" -> true
                 else -> return null
             }
-            val event = if ("event" in fields) text("event")?.takeIf(PushEngine.messageIds::matches) ?: return null else null
-            val buttons = (fields["buttons"] as? List<*>).orEmpty().map { button(it) ?: return null }
+            val event = if ("event" in fields) fields.matching("event", PushEngine.messageIds) ?: return null else null
+            val buttons = fields.list("buttons").map { button(it) ?: return null }
             if (buttons.size > 2 || buttons.distinctBy { it.id }.size != buttons.size) return null
             val test = number("test", null, 0L..100_000_000_000)
             return InAppCampaign(
                 fields,
                 InAppMessage(
-                    text("id")?.takeIf(PushEngine.messageIds::matches) ?: return null, form,
+                    fields.matching("id", PushEngine.messageIds) ?: return null, form,
                     text("title")?.takeIf(String::isNotEmpty) ?: return null, text("body") ?: return null, buttons, event, test != null,
                 ),
-                ticket = text("ticket")?.takeIf(PushEngine.messageIds::matches) ?: return null,
+                ticket = fields.matching("ticket", PushEngine.messageIds) ?: return null,
                 atBottom = atBottom,
                 // Without its picture it still says what it says.
                 image = PushNotification.secure(fields["image"]), imageAlt = text("imageAlt")?.takeIf(String::isNotBlank),
@@ -98,14 +96,14 @@ public class InAppCampaign private constructor(
             }
             val url = if (action == InAppButton.Action.LINK) PushNotification.link(fields["url"]) ?: return null else null
             return InAppButton(
-                (fields["id"] as? String)?.takeIf(PushEngine.messageIds::matches) ?: return null,
-                (fields["text"] as? String)?.takeIf { it.isNotEmpty() && it.length <= MAX_TEXT } ?: return null, action, url,
+                fields.matching("id", PushEngine.messageIds) ?: return null,
+                fields.string("text")?.takeIf { it.isNotEmpty() && it.length <= MAX_TEXT } ?: return null, action, url,
             )
         }
 
         private fun palette(value: Any?): Palette? {
             val fields = Json.asObject(value) ?: return null
-            fun part(key: String): Int? = (fields[key] as? String)?.takeIf(color::matches)?.let { it.drop(1).toInt(16) or (0xFF shl 24) }
+            fun part(key: String): Int? = fields.matching(key, PushNotification.rgb)?.let { it.drop(1).toInt(16) or (0xFF shl 24) }
             return Palette(part("background") ?: return null, part("text") ?: return null, part("button") ?: return null, part("buttonText") ?: return null)
         }
     }
@@ -176,15 +174,15 @@ public class InAppStore(
         private set
 
     init {
-        val all = try { Json.parseObject(file.readText()) } catch (_: IOException) { null }
+        val all = file.textOrNull()?.let(Json::parseObject)
         if (all != null) {
-            campaigns = (all["campaigns"] as? List<*>).orEmpty().mapNotNull(InAppCampaign::of)
-            fetchedAt = all["fetchedAt"] as? Long ?: 0
+            campaigns = all.list("campaigns").mapNotNull(InAppCampaign::of)
+            fetchedAt = all.long("fetchedAt") ?: 0
             refreshAfter = InAppAnswer.refreshAfter(all)
-            person = all["person"] as? String
+            person = all.string("person")
             for ((key, value) in Json.asObject(all["past"]).orEmpty()) {
                 val one = Json.asObject(value) ?: continue
-                past[key] = Past(one["times"] as? Long ?: 0, one["last"] as? Long ?: 0, (one["said"] as? List<*>).orEmpty().filterIsInstance<String>().toSet())
+                past[key] = Past(one.long("times") ?: 0, one.long("last") ?: 0, one.strings("said"))
             }
         }
     }
@@ -314,15 +312,7 @@ public class InAppStore(
                     ),
                 )
             }
-            try {
-                file.parentFile?.mkdirs()
-                val new = File(file.path + ".new")
-                new.writeText(text)
-                if (!new.renameTo(file)) synchronized(this) { dirty = true }
-            } catch (_: IOException) {
-                // A full disk: it stays in memory.
-                synchronized(this) { dirty = true }
-            }
+            if (!file.replaceText(text)) synchronized(this) { dirty = true }
         }
     }
 }

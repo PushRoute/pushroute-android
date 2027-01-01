@@ -209,3 +209,28 @@ public object Json {
 
     private const val MAX_DEPTH = 32
 }
+
+// What a field holds, or null when it holds something else. Functions, and not a cast in each place: the SDK reads some two
+// hundred fields, and a cast with its other way out is several times the size of a call.
+
+internal fun Map<String, Any?>.string(key: String): String? = this[key] as? String
+
+internal fun Map<String, Any?>.long(key: String): Long? = this[key] as? Long
+
+/** These fields, without the ones that are null. */
+internal fun fieldsOf(vararg fields: Pair<String, Any?>): Map<String, Any?> = fields.filter { it.second != null }.toMap()
+
+/** Empty when it is no list. */
+internal fun Map<String, Any?>.list(key: String): List<Any?> = this[key] as? List<*> ?: emptyList<Any?>()
+
+/** The texts of a list. */
+internal fun Map<String, Any?>.strings(key: String): Set<String> = list(key).filterIsInstance<String>().toSet()
+
+/** The objects of a list. */
+internal fun Map<String, Any?>.objects(key: String): List<Map<String, Any?>> = list(key).mapNotNull(Json::asObject)
+
+/** A text that is not blank, up to [max] characters of it. */
+internal fun Map<String, Any?>.shown(key: String, max: Int): String? = string(key)?.takeIf { it.isNotBlank() }?.take(max)
+
+/** A text that is all of it as [form] says. */
+internal fun Map<String, Any?>.matching(key: String, form: Regex): String? = string(key)?.takeIf(form::matches)

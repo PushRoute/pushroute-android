@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Android 13 and later: asked for with Push.Notifications.requestPermission. -->
@@ -7,9 +8,12 @@
 
     <application>
         <!-- Receives the messages and the new tokens. An app with a service of its own
-             removes this one and calls PushFcm from there: see the README. -->
+             removes this one and calls PushFcm from there: see the README. Before the first unlock
+             of the phone nothing calls it, unless the app adds firebase-messaging-directboot. -->
         <service
             android:name="pushroute.PushMessagingService"
+            android:directBootAware="true"
+            tools:targetApi="24"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
@@ -30,6 +34,11 @@
         <!-- What a button that opens nothing calls, and a reply written in the notification. -->
         <receiver
             android:name="pushroute.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!-- What stops a live activity, and the alarm that takes it away when its time is over. -->
+        <receiver
+            android:name="pushroute.LiveActivityReceiver"
             android:exported="false" />
 
         <!-- The system plays a moving picture only from an address. Nobody reads here without

@@ -70,7 +70,7 @@ class BridgeTest {
         assertTrue(Push.initialize(app))
         assertTrue(Push.isInitialized)
         assertEquals(Config("12345", "pk_test", "https://push.invalid"), Push.runtime!!.config)
-        assertTrue(Push.runtime!!.options.tokenOnlyWhenAllowed)
+        assertTrue(Push.runtime!!.setup.options.tokenOnlyWhenAllowed)
     }
 
     @Test fun `without the entries nothing starts, and the log says which is missing`() {

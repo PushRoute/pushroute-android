@@ -63,6 +63,9 @@ kotlin {
         languageVersion = KotlinVersion.KOTLIN_2_0
         apiVersion = KotlinVersion.KOTLIN_2_0
         jvmTarget = JvmTarget.JVM_17
+        // A second copy, as an annotation, of the map of inlined code that each class has already. Only a debugger that
+        // goes step by step inside the SDK reads it, and it is 1 to 2 KB of each module.
+        freeCompilerArgs.add("-Xno-source-debug-extension")
         optIn.add("pushroute.core.InternalPushApi")
     }
 }
