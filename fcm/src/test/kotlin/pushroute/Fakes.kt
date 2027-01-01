@@ -32,6 +32,8 @@ class RecordingTransport : HttpTransport {
     private fun answer(request: HttpRequest): HttpAnswer {
         if (offline) throw IOException("no connection")
         calls += request.method + " " + request.url.removePrefix("https://push.test/v1/apps/app_1/")
+        // Whether it has the app, as a device that it never saw: it has any.
+        if (request.method == "GET" && request.url.endsWith("/device")) return HttpAnswer(404, """{"code":"unknown_device"}""")
         bodies += request.body.orEmpty()
         open += request.headers["X-App-Open"]
         val left = unknown[calls.last()] ?: 0

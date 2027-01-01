@@ -189,8 +189,7 @@ class InitializeAgainTest {
         manifest(*entries("app_m"))
         val given = Config("app_2", "pk_2", "https://push.test")
         Push.start(app, given, RecordingTransport(), FakePlatform())
-        eventually("it has read its files") { Push.deviceId != null }
-        assertEquals(given, ManifestConfig.lastOf(app))
+        eventually("it is of that one") { Push.runtime!!.config == given && ManifestConfig.lastOf(app) == given }
         // The manifest does not take the app away from what its code said.
         assertTrue(Push.initialize(app))
         assertEquals(given, Push.runtime!!.config)
