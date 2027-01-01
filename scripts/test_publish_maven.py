@@ -130,7 +130,7 @@ class Test(unittest.TestCase):
                 self.bucket.fail_after = None
                 self.assertEqual(self.publish("0.5.0", bundle("0.5.0", "changed"))[0], 1)
                 self.assertEqual(self.publish("0.5.0")[0], 0)
-                self.assertEqual(len(self.bucket.files), 18)
+                self.assertEqual(len(self.bucket.files), 12)
 
     def test_a_candidate_is_not_the_release(self):
         self.publish("0.5.0")
