@@ -76,6 +76,8 @@ dependencies {
     implementation(libs.androidx.core)
     // An app that uses this module has Firebase Messaging anyway; `api` lets it use the same version.
     api(libs.firebase.messaging)
+    // The card of Google Play to review the app. A message asks for it, and not the app, so the developer has nothing to add.
+    implementation(libs.play.review)
 
     testImplementation(libs.junit4)
     testImplementation(libs.robolectric)

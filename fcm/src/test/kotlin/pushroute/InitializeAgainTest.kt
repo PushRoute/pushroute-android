@@ -77,7 +77,7 @@ class InitializeAgainTest {
     private fun registered(transport: RecordingTransport) = eventually("the first registers") { "PUT device" in transport.calls && Push.state.value.isRegistered }
 
     @Test fun `another app id goes on with that app from nothing, and leaves the first`() {
-        Push.shutdown()
+        fromNothing()
         val first = RecordingTransport()
         Push.start(app, testConfig, first, FakePlatform())
         Push.User.addTag("plan", "pro")
@@ -99,7 +99,7 @@ class InitializeAgainTest {
     }
 
     @Test fun `a server that is gone does not hold what this app says to its own`() {
-        Push.shutdown()
+        fromNothing()
         val first = RecordingTransport()
         Push.start(app, testConfig, first, FakePlatform())
         registered(first)
@@ -122,7 +122,7 @@ class InitializeAgainTest {
     }
 
     @Test fun `another address goes on there, as the same device`() {
-        Push.shutdown()
+        fromNothing()
         val first = RecordingTransport()
         Push.start(app, testConfig, first, FakePlatform())
         registered(first)
@@ -232,9 +232,14 @@ class InitializeAgainTest {
         last.engine?.close()
     }
 
-    private fun worked() {
+    /** As on a phone that never had the app: what `start` registered may be written by now, and a phone does not say the same twice in a day. */
+    private fun fromNothing() {
         ends()
         File(app.noBackupFilesDir, "pushroute").deleteRecursively()
+    }
+
+    private fun worked() {
+        fromNothing()
         manifest("pushroute.app_id" to real.appId, "pushroute.app_key" to real.appKey, "pushroute.base_url" to real.baseUrl)
         val platform = Platform("app_1" to "pk_test")
         Push.start(app, real, platform, FakePlatform(), opensLinks = null)
@@ -352,9 +357,8 @@ class InitializeAgainTest {
     }
 
     @Test fun `an app that no server ever took the phone for is not kept`() {
-        Push.shutdown()
+        fromNothing()
         manifest("pushroute.app_id" to "app_1", "pushroute.app_key" to "pk_test", "pushroute.base_url" to "https://push.test")
-        File(app.noBackupFilesDir, "pushroute").deleteRecursively()
         val platform = Platform("app_1" to "pk_test")
         Push.start(app, Config("app_2", "pk_2", "https://push.test"), platform, FakePlatform())
         eventually("it is refused") { "PUT app_2/device" in platform.calls && ManifestConfig.lastOf(app) == real }

@@ -176,7 +176,7 @@ class InAppBehaviourTest {
         idle(300)
         assertFalse(before!!.isShowing)
         assertEquals(next, dialog!!.let { android.view.ContextThemeWrapper::class.java.cast(it.context)!!.baseContext })
-        assertEquals(1, events().size)
+        soon("it is told") { events().size == 1 }
         press("Later")
         soon("it is told") { events().size == 2 }
         assertTrue("pressed" in events().last())
@@ -284,5 +284,39 @@ class InAppBehaviourTest {
         Push.InApp.trigger("cart")
         idle(1_000)
         assertNull(dialog)
+    }
+
+    @Test fun `a review is asked of Google Play over the screen of the app, and told`() {
+        val play = StoreReview.store
+        try {
+            var over: Activity? = null
+            StoreReview.store = { activity, begins, ended -> if (begins()) over = activity; ended() }
+            start(form = "review")
+            soon("it is told") { events().size == 1 }
+            assertEquals(screen, over)
+            assertNull(dialog)
+            assertTrue(events().single(), "shown" in events().single())
+        } finally {
+            StoreReview.store = play
+        }
+    }
+
+    @Test fun `without Google Play, or without its library, nothing happens`() {
+        val play = StoreReview.store
+        try {
+            var ended = 0
+            for (error in listOf<Throwable>(NoClassDefFoundError("review"), IllegalStateException("no Play"))) {
+                StoreReview.store = { _, _, _ -> throw error }
+                StoreReview.ask(Robolectric.buildActivity(Activity::class.java).get(), { true }) { ended++ }
+            }
+            assertEquals(2, ended)
+        } finally {
+            StoreReview.store = play
+        }
+        // The real one, in a phone that has no Google Play.
+        start(form = "review")
+        idle(1_000)
+        assertNull(dialog)
+        assertEquals(0, events().size)
     }
 }

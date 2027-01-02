@@ -54,9 +54,11 @@ public class InAppCampaign private constructor(
             val fields = Json.asObject(value) ?: return null
             fun text(key: String): String? = fields.string(key)?.takeIf { it.length <= MAX_TEXT }
             fun number(key: String, default: Long?, range: LongRange): Long? = (fields[key] as? Number)?.toLong()?.coerceIn(range) ?: default
+            // The window of the store: the rest of the fields come with nothing in them.
+            val isReview = fields["form"] == "review"
             val form = when (fields["form"]) {
                 "banner" -> InAppMessage.Form.BANNER
-                "card" -> InAppMessage.Form.CARD
+                "card", "review" -> InAppMessage.Form.CARD
                 "full" -> InAppMessage.Form.FULL
                 else -> return null
             }
@@ -73,7 +75,7 @@ public class InAppCampaign private constructor(
                 fields,
                 InAppMessage(
                     fields.matching("id", PushEngine.messageIds) ?: return null, form,
-                    text("title")?.takeIf(String::isNotEmpty) ?: return null, text("body") ?: return null, buttons, event, test != null,
+                    text("title")?.takeIf { it.isNotEmpty() || isReview } ?: return null, text("body") ?: return null, buttons, event, test != null, isReview,
                 ),
                 ticket = fields.matching("ticket", PushEngine.messageIds) ?: return null,
                 atBottom = atBottom,
@@ -152,6 +154,12 @@ public class InAppStore(
     /** Whose the messages are: their texts may name them. */
     private var person: String? = null
     private val past = LinkedHashMap<String, Past>()
+
+    private companion object {
+        /** When any message asked for a review. No id has a `#`. */
+        private const val REVIEW = "#review"
+    }
+
     /** Asked for whatever the last answer said. */
     private var wanted = false
     /** Something changed that the server may judge by, as a tag. */
@@ -272,6 +280,9 @@ public class InAppStore(
         val before = past[campaign.key]?.takeIf { it.times > 0 }
         if (campaign.test != null) return before == null
         if (campaign.startsAt != null && now < campaign.startsAt || campaign.endsAt != null && now >= campaign.endsAt) return false
+        // Whichever message it was that asked.
+        val asked = past[REVIEW]?.takeIf { campaign.message.asksForReview }
+        if (asked != null && now - asked.last in 0 until campaign.hoursApart * 3_600) return false
         if (before == null) return true
         // A clock that was set back does not hide it for ever.
         val since = now - before.last
@@ -284,6 +295,7 @@ public class InAppStore(
         past.values.removeAll { now - it.last >= 400L * 86_400 }
         val before = past[campaign.key]
         past[campaign.key] = Past((before?.times ?: 0) + 1, now, before?.said.orEmpty())
+        if (campaign.message.asksForReview && campaign.test == null) past[REVIEW] = Past(1, now, emptySet())
         dirty = true
     }
 
@@ -292,7 +304,8 @@ public class InAppStore(
         if (campaign.test != null) return null
         val what = if (button == null) event else "$event.$button"
         val before = past[campaign.key] ?: Past(0, now(), emptySet())
-        if (what in before.said) return null
+        // The server counts a review once too, and has to know when the last one was.
+        if (what in before.said && !campaign.message.asksForReview) return null
         past[campaign.key] = Past(before.times, before.last, before.said + what)
         dirty = true
         return InAppReport(campaign.id, campaign.ticket, event, button)

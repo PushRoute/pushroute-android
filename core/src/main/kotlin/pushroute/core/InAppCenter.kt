@@ -22,6 +22,11 @@ public interface InAppStage {
     public fun canAsk(): Boolean
     public fun ask()
     public fun open(url: String)
+    /**
+     * Asks the store for its window to review the app. [begins] is called right before, and says whether it may still be asked; [ended]
+     * once, always, when the screen is free again. Without [begins], nothing was asked.
+     */
+    public fun askForReview(begins: () -> Boolean, ended: () -> Unit)
     public fun report(report: InAppReport)
     /** The listeners of the app, in the order they were added. */
     public fun pressed(event: InAppButtonEvent)
@@ -157,7 +162,32 @@ public class InAppCenter(private val stage: InAppStage) {
         }
         current = campaign
         val mine = ++turn
+        if (campaign.message.asksForReview) return askForReview(store, campaign, mine)
         if (campaign.image == null) present(store, next) else stage.prepare(campaign) { if (turn == mine) present(store, next) }
+    }
+
+    /** What waits stays behind until the store ends: nothing goes over its window. */
+    private fun askForReview(store: InAppStore, campaign: InAppCampaign, mine: Int) {
+        var begun = false
+        stage.askForReview(
+            begins = {
+                // The store takes a moment to answer.
+                begun = turn == mine && active && !isPaused && store.all.any { it.key == campaign.key } && mayShow(store, campaign)
+                if (begun) {
+                    store.shown(campaign)
+                    tell(store, campaign, "shown")
+                }
+                begun
+            },
+            ended = {
+                // It is tried again when that happens again. One that is being tried would come up at once.
+                if (!begun && campaign.test != null) store.shown(campaign)
+                if (turn == mine) {
+                    current = null
+                    step()
+                }
+            },
+        )
     }
 
     private fun present(store: InAppStore, next: Pending) {

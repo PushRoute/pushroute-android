@@ -4,7 +4,18 @@ Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call t
 replaced is deprecated first, never removed in the same version. The [guide](docs/guide.md) has the how; this file has the what, for
 apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
 
-## Unreleased
+## 0.8.0 (not published yet)
+
+### Added
+
+- **Reviews**: a message inside the app may be the card of Google Play to review the app, with nothing to add in the app. Google decides whether
+  it shows. The SDK asks once in 120 days at most. `InAppMessage.asksForReview` says that it is one of these: its texts are empty and its `form` is
+  `CARD`, so a `when` over it goes on compiling. A wrapper passes it on.
+  **It was not tried with the real card of Google Play yet**, only in tests that stand in for it.
+- `pushroute-fcm` brings a new library, `com.google.android.play:review` 2.0.2, about 180 KB before R8. An app may take it out of its build:
+  then no message asks for a review. The `fcm` aar is 289 KB, and its limit goes from 288 KB to 296 KB.
+
+## 0.7.1 (2027-01-02)
 
 ### Fixed
 

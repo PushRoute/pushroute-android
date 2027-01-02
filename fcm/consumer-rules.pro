@@ -10,3 +10,6 @@
 
 # Listeners are interfaces the app implements; nothing is found by reflection,
 # so the rest may be shrunk and renamed.
+
+# An app may take the library of reviews of Google Play out of its build: then no message asks for one.
+-dontwarn com.google.android.play.core.review.**

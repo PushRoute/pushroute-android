@@ -36,6 +36,7 @@ public final class pushroute/InAppButtonEvent {
 }
 
 public final class pushroute/InAppMessage {
+	public final fun getAsksForReview ()Z
 	public final fun getBody ()Ljava/lang/String;
 	public final fun getButtons ()Ljava/util/List;
 	public final fun getEvent ()Ljava/lang/String;
@@ -419,6 +420,7 @@ public final class pushroute/core/InAppReport {
 public abstract interface class pushroute/core/InAppStage {
 	public abstract fun allows (Lpushroute/InAppMessage;)Z
 	public abstract fun ask ()V
+	public abstract fun askForReview (Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;)V
 	public abstract fun canAsk ()Z
 	public abstract fun clock ()J
 	public abstract fun dismiss ()V

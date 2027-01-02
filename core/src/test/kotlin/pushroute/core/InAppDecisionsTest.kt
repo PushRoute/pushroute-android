@@ -154,4 +154,76 @@ class InAppDecisionsTest {
         center.trigger("x")
         assertEquals(listOf("a", "a"), stage.shown)
     }
+
+    /** As the platform sends it: the texts are there, with nothing in them. */
+    private fun review(id: String, vararg more: Pair<String, Any?>) =
+        campaign(id, "form" to "review", "title" to "", "body" to "", "buttons" to emptyList<Any>(), "times" to 3, "hoursApart" to 2_880, "event" to "x", *more)
+
+    @Test fun `a review is asked of the store, and nothing goes over its window`() = with(phone) {
+        give(review("r"), campaign("a", "event" to "y"))
+        center.appIsActive()
+        center.trigger("x")
+        center.trigger("y")
+        assertEquals(1, stage.reviews)
+        assertEquals(emptyList<String>(), stage.shown, "the window of the store may be there")
+        assertEquals(listOf("r shown"), stage.reports)
+        stage.closeReview!!()
+        assertEquals(listOf("a"), stage.shown)
+    }
+
+    @Test fun `it is asked once in 120 days, whichever message asks`() = with(phone) {
+        give(review("r"), review("other", "event" to "y"))
+        center.appIsActive()
+        for ((day, event, times) in listOf(Triple(0, "x", 1), Triple(1, "y", 1), Triple(118, "x", 1), Triple(1, "x", 2), Triple(1, "y", 2))) {
+            stage.pass(day * 86_400L)
+            center.trigger(event)
+            stage.closeReview!!()
+            assertEquals(times, stage.reviews, "$day $event")
+        }
+        assertEquals(listOf("r shown", "r shown"), stage.reports, "the server has to know when the last one was")
+        // It is kept for the next start.
+        store.save()
+        val next = Phone()
+        next.stage.pass(stage.millis / 1_000)
+        next.center.appIsActive()
+        next.center.trigger("x")
+        assertEquals(0, next.stage.reviews)
+    }
+
+    @Test fun `without a store nothing is counted, and the next time it is tried again`() = with(phone) {
+        stage.hasStore = false
+        give(review("r"), campaign("a", "event" to "y"))
+        center.appIsActive()
+        center.trigger("x")
+        assertEquals(emptyList<String>(), stage.reports)
+        center.trigger("y")
+        assertEquals(listOf("a"), stage.shown, "nothing is stuck behind it")
+        stage.dismiss()
+        stage.hasStore = true
+        center.trigger("x")
+        assertEquals(1, stage.reviews)
+    }
+
+    @Test fun `one that is tried asks at once, once, and the app may hold it back`() = with(phone) {
+        stage.hasStore = false
+        give(review("r", "test" to 1_800_000_000))
+        center.appIsActive()
+        stage.hasStore = true
+        center.changed()
+        assertEquals(0, stage.reviews, "it is not tried for ever")
+        give(review("r", "test" to 1_800_000_001))
+        assertEquals(1, stage.reviews)
+        stage.closeReview!!()
+        assertEquals(emptyList<String>(), stage.reports)
+        stage.allowed = { !it.asksForReview }
+        give(review("s"))
+        center.trigger("x")
+        assertEquals(1, stage.reviews)
+    }
+
+    @Test fun `a form of a later platform is left out, and the others show`() = with(phone) {
+        give(campaign("new", "form" to "sheet"), campaign("button", "buttons" to listOf(mapOf("id" to "go", "text" to "Go", "action" to "review"))), campaign("a"))
+        center.appIsActive()
+        assertEquals(listOf("a"), stage.shown)
+    }
 }
