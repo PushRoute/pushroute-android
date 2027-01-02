@@ -146,23 +146,27 @@ public object Push {
         context: Context, config: Config, transport: HttpTransport, platform: Platform?, options: PushOptions = PushOptions(),
         opensLinks: Boolean? = options.opensLinks,
     ) {
+        // Written once the lock is free: the listener of the log is code of the app, which may wait for a thread that calls the SDK.
+        var line: (() -> Unit)? = null
         synchronized(lock) {
             val before = runtime
             val app = context.applicationContext
             val asked = Setup(config.trimmed(), transport, platform ?: before?.setup?.platform ?: FirebasePlatform(app), options, isChosen = opensLinks != null)
             if (before == null) {
-                secondProcess(app)?.let { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") }
-                return run(Runtime(app, asked), opensLinks)
+                secondProcess(app)?.let { line = { PushLog.warn("initialize was called in $it, a second process of the app: call it only in the main one, as both would use the same files") } }
+                run(Runtime(app, asked), opensLinks)
+                return@synchronized
             }
             // The SDK may have started from the manifest, before the code of the app could say it.
             if (opensLinks != null && opensLinks != before.opensLinks) before.chooseLinks(opensLinks)
             if (before.config == asked.config && before.setup.options.tokenOnlyWhenAllowed != options.tokenOnlyWhenAllowed) {
-                PushLog.warn("initialize was called again with other options: ignored in this run")
+                line = { PushLog.warn("initialize was called again with other options: ignored in this run") }
             }
             // What the code of the app gave wins over the manifest, whichever comes last.
-            if (opensLinks == null || before.goesOn(asked)) return
-            goOnWith(before, Runtime(app, asked, before))
+            if (opensLinks == null || before.goesOn(asked)) return@synchronized
+            if (change(before, Runtime(app, asked, before))) line = ::saysItGoesOn
         }
+        line?.invoke()
     }
 
     /** Inside the lock. */
@@ -175,13 +179,20 @@ public object Push {
     }
 
     /** From one app to another, unless a later call was first. */
-    internal fun goOnWith(before: Runtime, new: Runtime): Unit = synchronized(lock) {
-        if (runtime !== before || new.isTaken && !before.wants(new.setup)) return
-        PushLog.info("initialize was called with another app id, key or address: going on with those")
+    internal fun goOnWith(before: Runtime, new: Runtime) {
+        if (synchronized(lock) { change(before, new) }) saysItGoesOn()
+    }
+
+    private fun saysItGoesOn() = PushLog.info("initialize was called with another app id, key or address: going on with those")
+
+    /** Inside the lock. */
+    private fun change(before: Runtime, new: Runtime): Boolean {
+        if (runtime !== before || new.isTaken && !before.wants(new.setup)) return false
         // What was asked of it and not done yet is asked of the next.
         early += before.close()
         if (new.isTaken) states.value = PushState.UNKNOWN
         run(new, before.opensLinks)
+        return true
     }
 
     /** The name of this process when it is not the main one. Null also when it cannot be known, as before Android 9. */
@@ -207,14 +218,12 @@ public object Push {
     }
 
     internal fun tell(atOnce: Boolean = false, command: (PushEngine) -> Unit) {
-        synchronized(lock) {
+        val isKept = synchronized(lock) {
             val current = runtime
-            when {
-                current != null -> current.tell(atOnce, command)
-                early.size < MAX_EARLY -> early += command
-                else -> PushLog.warn("too many calls before initialize: one was dropped")
-            }
+            if (current != null) current.tell(atOnce, command) else if (early.size < MAX_EARLY) early += command else return@synchronized false
+            true
         }
+        if (!isKept) PushLog.warn("too many calls before initialize: one was dropped")
     }
 
     /**
@@ -1094,17 +1103,17 @@ internal class Runtime(
             }
             synchronized(gate) {
                 if (wanted !== asked) return@launch
-                if (refusal == null) {
-                    PushLog.warn("initialize: the server of the app $id did not answer. This phone goes on being of the app ${config.appId}, until initialize is called again")
-                    wanted = null
-                } else {
-                    PushLog.error("initialize: $refusal ($id, $place). This phone goes on being of the app ${config.appId}: correct what initialize is given")
-                    // Messages and taps start with the one that is good.
-                    if (asked.isChosen) ManifestConfig.choose(app, config)
-                }
+                // Messages and taps start with the one that is good.
+                if (refusal == null) wanted = null else if (asked.isChosen) ManifestConfig.choose(app, config)
                 release()
             }
             Push.changed(this@Runtime)
+            // Not before: the listener of the log is code of the app, which may wait for a thread that calls the SDK.
+            if (refusal == null) {
+                PushLog.warn("initialize: the server of the app $id did not answer. This phone goes on being of the app ${config.appId}, until initialize is called again")
+            } else {
+                PushLog.error("initialize: $refusal ($id, $place). This phone goes on being of the app ${config.appId}: correct what initialize is given")
+            }
         }
     }
 

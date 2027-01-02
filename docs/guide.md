@@ -987,8 +987,8 @@ the system keeps for conversations. There is nothing to do in the app.
 - `image` and `androidLines` do not show. The photo of the person does.
 - On Android 11 and later the SDK makes a shortcut of the app for each conversation, which the system asks for. It has the name and the photo, may show
   in the menu of the app's icon, and opens `url`. They all go when the person logs out, when another one
-  logs in and with `Push.eraseData()`. They take no place from the shortcuts of the app: with no room left, the newest conversation takes the place of the
-  oldest one, and a message with none shows without a shortcut, among the other notifications.
+  logs in and with `Push.eraseData()`. They take no place from the shortcuts of the app, and since 0.7.1 they leave a third of all the places free for more of them, 5 of 15:
+  from there on the newest conversation takes the place of the oldest one, and a message with no room shows without a shortcut, among the other notifications.
 - It makes no bubbles.
 
 ### Before the first unlock
@@ -1197,7 +1197,9 @@ And a message says some things that only one of them can do. What does nothing i
 **First, see that the code and the manifest name the same app.** 0.6.0 took the first app id, key and address that it got in each start, and
 ignored the others with a warning in the log. An app whose manifest is right and whose JavaScript, Dart or Kotlin names another app, or
 another key, worked all the same. Now what the code says wins, once its server says that it has that app: **if it exists, the phones move to it, as
-new devices**, and leave the other. If its server refuses it, or does not answer, the phone goes on as it was and the log says so. Look in the log of
+new devices**, and leave the other. If its server refuses it, or does not answer, the phone goes on as it was and the log says so.
+That needs the entries of the manifest: 0.6.0 did not keep the key of its app, so **with no entries in the manifest, a build that names another app id
+takes the phone there at once, even if that id is wrong**, and the device, its tags and its person are lost, as in 0.6.0. Look in the log of
 0.6.0 for "initialize was called again with another app id, key or address", and correct that before you update. More in
 [Setting up](#setting-up).
 
