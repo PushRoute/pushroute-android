@@ -14,6 +14,8 @@ import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -36,9 +38,16 @@ import org.robolectric.shadows.ShadowShortcutManager
 /** The one of Robolectric takes no long-lived shortcut away. */
 @Implements(ShortcutManager::class)
 class RemovedShortcuts : ShadowShortcutManager() {
-    @Implementation override fun removeLongLivedShortcuts(shortcutIds: List<String>) { ids = shortcutIds }
+    @Implementation override fun removeLongLivedShortcuts(shortcutIds: List<String>) {
+        ids = shortcutIds
+        pause()
+    }
 
-    companion object { var ids: List<String> = emptyList() }
+    companion object {
+        @Volatile var ids: List<String> = emptyList()
+        /** Runs before the call returns: a system that takes its time. */
+        @Volatile var pause: () -> Unit = {}
+    }
 }
 
 /** A carousel and a conversation, from the message to the notification on the screen. */
@@ -304,6 +313,62 @@ class CarouselTest {
         (Push.runtime!!.setup.platform as FakePlatform).token = "token-2"
         Push.refresh()
         eventually("the login ended", gone)
+        Push.shutdown()
+    }
+
+    @Test fun `conversations leave places free for the shortcuts that the app adds later`() {
+        shadowOf(shortcuts).setMaxShortcutCountPerActivity(15)
+        fun comes(name: String) = assertTrue(Receiver.handle(app, message(chat(name).replace("\"c1\"", "\"$name\"")), System.currentTimeMillis(), 600))
+        fun ids() = shortcuts.dynamicShortcuts.map { it.id }.toSet()
+        for (n in 1..16) comes("a$n")
+        assertEquals(10, ids().size)
+        assertTrue("pushroute.conversation.a16" in ids())
+        val mine = (1..5).map { "mine$it" }
+        shortcuts.addDynamicShortcuts(mine.map(::own))
+        // And there is place for more of them after the next one.
+        comes("b")
+        assertEquals(10, ids().size)
+        assertTrue(ids().containsAll(mine + "pushroute.conversation.b"))
+    }
+
+    /** The server may answer before the SDK looks at the state again, which is then the one that it saw last. */
+    @Config(shadows = [RemovedShortcuts::class])
+    @Test fun `a change that the server takes while the shortcuts go does not stay pending`() {
+        val server = RecordingTransport()
+        val answers = java.util.concurrent.Semaphore(0)
+        var isHeld = false
+        val slow = pushroute.core.HttpTransport { request ->
+            if (isHeld && request.method == "PUT" && request.url.endsWith("/device")) answers.acquire()
+            server.send(request)
+        }
+        Push.start(app, testConfig, slow, FakePlatform())
+        Push.login("user-1", "proof")
+        eventually("it is settled") { Push.state.value.let { it.login == LoginStatus.LOGGED_IN && it.pendingChanges == 0 } }
+        arrives(chat("m1"))
+        val going = CountDownLatch(1)
+        val goOn = CountDownLatch(1)
+        RemovedShortcuts.pause = { going.countDown(); goOn.await(30, TimeUnit.SECONDS) }
+        try {
+            server.answers["PUT device"] = """{"id":"d","tags":{},"groups":[]}"""
+            (Push.runtime!!.setup.platform as FakePlatform).token = "token-2"
+            isHeld = true
+            Push.refresh()
+            eventually("the new token is on its way") { Push.state.value.pendingChanges == 1 }
+            // For the SDK to be done with that one too: the next that it sees is to be the last.
+            Thread.sleep(200)
+            isHeld = false
+            answers.release()
+            assertTrue("the login ended", going.await(30, TimeUnit.SECONDS))
+            val engine = Push.runtime!!.engine!!
+            eventually("it is settled") { engine.statusNow.pendingChanges == 0 }
+            Push.User.addTag("plan", "pro")
+            eventually("the server has the tag") { "PATCH device/tags" in server.calls && engine.statusNow.pendingChanges == 0 }
+        } finally {
+            answers.release()
+            RemovedShortcuts.pause = {}
+            goOn.countDown()
+        }
+        eventually("the app hears it") { Push.state.value.pendingChanges == 0 }
         Push.shutdown()
     }
 

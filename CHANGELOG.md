@@ -4,6 +4,15 @@ Every change of the public API of `pushroute-fcm` and `pushroute-core`. A call t
 replaced is deprecated first, never removed in the same version. The [guide](docs/guide.md) has the how; this file has the what, for
 apps and for the wrappers of other frameworks (React Native, Flutter) that follow the SDK.
 
+## Unreleased
+
+### Fixed
+
+- `Push.state` and its listeners always end with the last state. When the server answered very fast, they could stay with a change
+  as pending, or with a login as `LOGGING_IN`, until something else changed. The server had it all.
+- The shortcuts of the conversations leave a third of the places that Android gives to an app free, 5 of 15. They could take them all, and
+  then `addDynamicShortcuts` of the app threw.
+
 ## 0.7.0 (2027-01-02)
 
 ### Changed
@@ -11,7 +20,9 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 - **`Push.initialize` called again with another app id, key or address goes on with it**, once its server says that it has that app. It was
   ignored, with a warning, until the app started again, so **an app whose code and manifest disagree changes of app with this version**: see
   that both say the same before updating. If that server refuses the app id or the key, or does not answer, the phone goes on being of the app it was
-  of, with its tags, groups and person, and the log says why; the same holds for a new build that names another app. What is asked for
+  of, with its tags, groups and person, and the log says why; the same holds for a new build that names another app, but not for
+  one that updates from 0.6.0 with no entries in the manifest: 0.6.0 did not keep the key of its app, so the phone goes straight to the app of the new
+  build, as it did in 0.6.0, and another app id leaves the device, its tags and its person behind even if it is wrong. What is asked for
   meanwhile waits for the answer, 10 seconds at most. Another app id is a new device with nothing of the last one, which is erased from the
   app it was of once the new one has registered the phone. It is said again for up to 30 days to a server that does not answer, and neither the
   rest nor `Push.eraseData()` waits for it. The app given in code then wins over the one of the manifest also when a message or a tap

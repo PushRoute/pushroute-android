@@ -295,7 +295,7 @@ class InitializeAgainTest {
         assertEquals(setOf("plan", "level"), Push.User.tags.keys)
         assertFalse("DELETE app_1/device" in platform.calls)
         assertEquals(listOf("GET app_2/device"), platform.of("app_2"))
-        assertTrue(synchronized(lines) { lines.any { "knows no app with this id" in it && "app_2" in it } })
+        eventually("the log says it") { synchronized(lines) { lines.any { "knows no app with this id" in it && "app_2" in it } } }
         // A message starts the app with the one that is good.
         assertEquals(real, ManifestConfig.lastOf(app))
         // The same again asks nobody.
@@ -358,6 +358,39 @@ class InitializeAgainTest {
         val platform = Platform("app_1" to "pk_test")
         Push.start(app, Config("app_2", "pk_2", "https://push.test"), platform, FakePlatform())
         eventually("it is refused") { "PUT app_2/device" in platform.calls && ManifestConfig.lastOf(app) == real }
+    }
+
+    /** The listener of the log is code of the app, which may wait for another thread that calls the SDK. */
+    @Test fun `no line of the log is written while the SDK is held`() {
+        worked()
+        val platform = Platform("app_1" to "pk_test", "app_3" to "pk_3")
+        Push.start(app, real, platform, FakePlatform(), opensLinks = null)
+        asItWas()
+        val said = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val held = java.util.concurrent.CopyOnWriteArrayList<String>()
+        Push.setLogLevel(LogLevel.INFO)
+        PushLog.sink = { _, line ->
+            if (line.startsWith("initialize")) {
+                val other = kotlin.concurrent.thread { Push.User.addTag("seen", "yes") }
+                other.join(3_000)
+                if (other.isAlive) held += line
+                said += line
+            }
+        }
+        fun says(what: String) = eventually(what) { said.any { what in it } }
+        Push.start(app, real, platform, FakePlatform(), PushOptions(tokenOnlyWhenAllowed = true), opensLinks = null)
+        says("with other options")
+        Push.start(app, Config("app_2", "pk_2", "https://push.test"), platform, FakePlatform())
+        says("knows no app with this id")
+        platform.offline = true
+        val third = Config("app_3", "pk_3", "https://push.test")
+        Push.start(app, third, platform, FakePlatform())
+        says("did not answer")
+        platform.offline = false
+        Push.start(app, third, platform, FakePlatform())
+        says("going on with those")
+        assertEquals(emptyList<String>(), held)
+        ManifestConfig.forget(app)
     }
 
     @Test fun `a slash at the end is not another address`() {

@@ -19,6 +19,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.isActive
@@ -97,8 +99,8 @@ public class PushEngine(
     public val isAnotherApp: Boolean
     private val state: MutableStateFlow<Kept>
     private val kept: Kept get() = state.value
-    /** The [Kept.status] of [state]. */
-    private val statuses: MutableStateFlow<PushState>
+    /** How many times [state] changed, for [status]. */
+    private val changes = MutableStateFlow(0L)
     @Volatile private var secret: String
 
     private val wake = Channel<Unit>(Channel.CONFLATED)
@@ -163,7 +165,6 @@ public class PushEngine(
             secrets.write(secret)
             state = MutableStateFlow(everything(read ?: Kept()).copy(deviceId = Kept.newDeviceId(), appId = appId, baseUrl = place, appKey = appKey))
         }
-        statuses = MutableStateFlow(kept.status)
         noticePerson()
         // One at a time: a change made meanwhile goes right after.
         scope.launch { for (signal in wake) sync() }
@@ -185,7 +186,11 @@ public class PushEngine(
     /** As the app set it. Null: the language of the device. */
     public val language: String? get() = kept.language
 
-    public val status: Flow<PushState> get() = statuses
+    /**
+     * Now, and after each change or several together. It may be equal to the last one: a flow that left those out would say
+     * nothing of a change that the server took before the collector looked, and who read [statusNow] meanwhile would stay with it.
+     */
+    public val status: Flow<PushState> get() = changes.map { kept.status }
     public val statusNow: PushState get() = kept.status
 
     /** Everything asked for up to now, for [confirmed]. It also looks at the token and the permission again. */
@@ -459,9 +464,8 @@ public class PushEngine(
 
     /** The one place that changes [state]. A function of its own, as the loop inside `update` would go in each of its thirty places. */
     private fun edit(make: (Kept) -> Kept) {
-        state.update(make)
-        // Read again inside: of two that change at once, the last has the newest.
-        statuses.update { kept.status }
+        // After the change, so that whoever it wakes up reads the newest.
+        if (state.getAndUpdate(make) !== state.value) changes.update { it + 1 }
     }
 
     /** [subjects]: what it is about, as [Op.subjects]. A refusal of before counts no more. */

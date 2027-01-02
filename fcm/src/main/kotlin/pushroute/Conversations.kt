@@ -63,14 +63,20 @@ internal object Conversations {
         }
     }
 
-    /** Where there is no room, the system takes the last shortcut away, which may be one of the app: one of ours goes first. */
+    /**
+     * Where there is no room, the system takes the last shortcut away, which may be one of the app, and the app that adds one gets an
+     * exception: a third of the places stay free for it, and the oldest of ours go first.
+     */
     private fun hasRoom(context: Context, id: String): Boolean {
         val shown = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_DYNAMIC or ShortcutManagerCompat.FLAG_MATCH_MANIFEST).distinctBy { it.id }
-        if (shown.any { it.id == id } || shown.size < ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)) return true
-        val oldest = shown.filter { it.id.startsWith(PREFIX) }.minByOrNull { it.lastChangedTimestamp } ?: return false
-        // Its notification, if it is still there, keeps it among the conversations.
-        ShortcutManagerCompat.removeDynamicShortcuts(context, listOf(oldest.id))
-        return true
+        val most = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)
+        val others = shown.filter { it.id != id }
+        val tooMany = others.size + 1 - (most - most / 3)
+        if (tooMany <= 0) return true
+        val oldest = others.filter { it.id.startsWith(PREFIX) }.sortedBy { it.lastChangedTimestamp }.take(tooMany).map { it.id }
+        // The notification of each, if it is still there, keeps it among the conversations.
+        if (oldest.isNotEmpty()) ShortcutManagerCompat.removeDynamicShortcuts(context, oldest)
+        return oldest.size == tooMany || others.size < shown.size
     }
 
     /** What the person wrote goes under the rest. False where the system cannot say what is there. */

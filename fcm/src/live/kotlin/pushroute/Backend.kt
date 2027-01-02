@@ -170,7 +170,10 @@ class LivePlatform : Platform {
 fun eventually(what: String, check: () -> Boolean) {
     val end = System.currentTimeMillis() + 30_000
     while (!check()) {
-        if (System.currentTimeMillis() > end) throw AssertionError("never happened: $what")
+        if (System.currentTimeMillis() > end) {
+            // Apart, as the engine may be done with something that the app was not told.
+            throw AssertionError("never happened: $what. The app sees ${Push.state.value}, and the engine has ${Push.runtime?.engine?.statusNow}")
+        }
         Thread.sleep(10)
     }
 }
