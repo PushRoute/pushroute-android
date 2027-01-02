@@ -13,7 +13,7 @@ apps and for the wrappers of other frameworks (React Native, Flutter) that follo
 - The shortcuts of the conversations leave a third of the places that Android gives to an app free, 5 of 15. They could take them all, and
   then `addDynamicShortcuts` of the app threw.
 
-## 0.7.0 (not published yet)
+## 0.7.0 (2027-01-02)
 
 ### Changed
 
