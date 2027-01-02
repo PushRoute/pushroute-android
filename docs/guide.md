@@ -13,7 +13,7 @@ account of your Firebase project loaded in the platform.
 ```kotlin
 // app/build.gradle.kts
 plugins { id("com.google.gms.google-services") }
-dependencies { implementation("dev.pushroute:pushroute-fcm:0.7.0") }
+dependencies { implementation("dev.pushroute:pushroute-fcm:0.7.1") }
 ```
 
 **2. Put `google-services.json`** of your Firebase project, for the app's package name, in the app module.
@@ -56,7 +56,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle.kts
 dependencies {
-    implementation("dev.pushroute:pushroute-fcm:0.7.0")
+    implementation("dev.pushroute:pushroute-fcm:0.7.1")
 }
 ```
 
@@ -74,7 +74,7 @@ dependencyResolutionManagement {
 
 // app/build.gradle
 dependencies {
-    implementation 'dev.pushroute:pushroute-fcm:0.7.0'
+    implementation 'dev.pushroute:pushroute-fcm:0.7.1'
 }
 ```
 
@@ -1077,7 +1077,7 @@ contacts.
 | What | When | In the form |
 |---|---|---|
 | A random device id and secret, made by the SDK. Not the advertising id, not any hardware id. | Every call, and never to another address: a redirection is not followed. | Device or other IDs |
-| The name and the version of the SDK, as `pushroute-android/0.7.0` | Every call. | App info and performance, Other |
+| The name and the version of the SDK, as `pushroute-android/0.7.1` | Every call. | App info and performance, Other |
 | The Firebase push token | Registration: the first start, a change, and once a day at most. | Device or other IDs |
 | That it is Android, the language of the device (or the one the app set), the app's version name, whether notifications are allowed, and whether a screen of the app shows | Registration. | App info and performance, Other |
 | The time zone the phone is set to, as `America/Sao_Paulo`. It is a setting and not a place: the location is never read | Registration, and again when it changes. | App info and performance, Other |
